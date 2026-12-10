@@ -1,0 +1,1544 @@
+<title>How High, How Likely</title>
+<style>
+:root{
+  --surface:#f6f8fb; --surface-raised:#ffffff; --ink-primary:#131d2e; --ink-secondary:#4c5a70;
+  --ink-muted:#8793a6; --border:#d8e0ea; --accent-line:#1f4e8c;
+  --accent-line-alt:#7a5296;
+  --band-05:#e4edfa; --band-25:#c3d8f2; --band-50:#9dbfe8; --observed:#131d2e;
+  --good:#1f7a52; --warn:#9a6b12; --crit:#b3261e;
+  /* System fonts only (no Google Fonts fetch) so this file renders identically with zero
+     network access - needed since it's meant to be sent as a standalone attachment. Georgia,
+     system-ui, and ui-monospace all render well on iOS (San Francisco / SF Mono) and everywhere
+     else. */
+  --font-display:Georgia,'Iowan Old Style','Palatino Linotype',serif; --font-body:system-ui,-apple-system,sans-serif;
+  --font-mono:ui-monospace,'SF Mono',Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --surface:#0b1220; --surface-raised:#111b30; --ink-primary:#e9eef7; --ink-secondary:#a9b5c9;
+    --ink-muted:#6c7890; --border:#223150; --accent-line:#7fb0ec;
+    --accent-line-alt:#c79fe0;
+    --band-05:#15223d; --band-25:#1c3a63; --band-50:#234e84; --observed:#eaf0fb;
+  }
+}
+:root[data-theme="dark"]{
+  --surface:#0b1220; --surface-raised:#111b30; --ink-primary:#e9eef7; --ink-secondary:#a9b5c9;
+  --ink-muted:#6c7890; --border:#223150; --accent-line:#7fb0ec;
+  --band-05:#15223d; --band-25:#1c3a63; --band-50:#234e84; --observed:#eaf0fb;
+}
+*{box-sizing:border-box;}
+body{
+  margin:0; background:var(--surface); color:var(--ink-primary); font-family:var(--font-body);
+  -webkit-font-smoothing:antialiased;
+}
+.page{max-width:1080px; margin:0 auto; padding:2.5rem 1.5rem 4rem;}
+.eyebrow{
+  font-family:var(--font-mono); font-size:0.72rem; letter-spacing:0.12em; text-transform:uppercase;
+  color:var(--ink-muted); margin:0 0 0.6rem;
+}
+h1{
+  font-family:var(--font-display); font-weight:600; font-size:clamp(2rem,5vw,2.9rem); margin:0 0 0.3rem;
+  text-wrap:balance; letter-spacing:-0.01em;
+}
+.byline{color:var(--ink-secondary); font-size:0.95rem; margin:0 0 2rem; line-height:1.5;}
+.byline b{color:var(--ink-primary); font-weight:600;}
+
+.stat-row{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:1px; background:var(--border);
+  border:1px solid var(--border); border-radius:12px; overflow:hidden; margin-bottom:2rem;}
+.stat{background:var(--surface-raised); padding:1.1rem 1.2rem;}
+.stat .label{font-size:0.72rem; letter-spacing:0.06em; text-transform:uppercase; color:var(--ink-muted); margin-bottom:0.35rem;}
+.stat .value{font-family:var(--font-display); font-size:1.7rem; font-weight:600; font-variant-numeric:tabular-nums;}
+.stat .sub{font-size:0.78rem; color:var(--ink-secondary); margin-top:0.2rem;}
+
+.chart-card{
+  background:var(--surface-raised); border:1px solid var(--border); border-radius:16px;
+  padding:1.5rem 1.5rem 0.5rem; margin-bottom:1.75rem;
+}
+.chart-card h2{font-size:1.05rem; margin:0 0 0.2rem; font-weight:600;}
+.chart-card .chart-sub{font-size:0.85rem; color:var(--ink-secondary); margin:0 0 1rem; line-height:1.5;}
+.readout{
+  font-family:var(--font-mono); font-size:0.82rem; color:var(--ink-primary); margin:0 0 0.9rem;
+  background:var(--band-05); border-radius:8px; padding:0.5rem 0.75rem; display:inline-block;
+}
+.chart-wrap{position:relative; overflow-x:auto;}
+.chart-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:1.5rem;}
+svg{display:block; width:100%; height:auto; font-family:var(--font-body);}
+.axis-label{fill:var(--ink-muted); font-size:11px;}
+.axis-label-sub{fill:var(--ink-muted); font-size:9.5px; opacity:0.75;}
+.gridline{stroke:var(--border); stroke-width:1;}
+.storm-peak-line{stroke:var(--ink-muted); stroke-width:1; stroke-dasharray:4 3; opacity:0.55;}
+.storm-peak-label{fill:var(--ink-muted); font-size:10px; opacity:0.85;}
+.divider-line{stroke:var(--ink-muted); stroke-width:1; stroke-dasharray:3 4;}
+.divider-label{fill:var(--ink-muted); font-size:10.5px; letter-spacing:0.03em;}
+.slider-line{stroke:var(--ink-primary); stroke-width:2;}
+.slider-hit{fill:transparent; cursor:ew-resize; touch-action:none;}
+.slider-grip{fill:var(--surface-raised); stroke:var(--ink-primary); stroke-width:1.75; cursor:ew-resize; touch-action:none;}
+.slider-grip-dot{fill:var(--ink-primary);}
+.median-nws{stroke:var(--accent-line); stroke-width:2.25; fill:none;}
+.median-p2{stroke:var(--accent-line-alt); stroke-width:2.25; fill:none;}
+.observed-dot{fill:var(--observed); stroke:var(--surface-raised); stroke-width:2;}
+.peak-dot{stroke:var(--surface-raised); stroke-width:2;}
+.peak-label{font-family:var(--font-mono); font-size:11.5px; fill:var(--ink-primary); font-weight:600;}
+.hover-line{stroke:var(--ink-secondary); stroke-width:1; opacity:0;}
+.hover-dot{opacity:0;}
+.tooltip{
+  position:absolute; pointer-events:none; background:var(--ink-primary); color:var(--surface);
+  border-radius:8px; padding:0.55rem 0.75rem; font-size:0.78rem; line-height:1.45; opacity:0;
+  transform:translate(-50%,-100%); transition:opacity 0.08s; white-space:nowrap; z-index:5;
+  font-family:var(--font-mono);
+}
+.tooltip b{font-family:var(--font-body);}
+
+.legend{display:flex; flex-wrap:wrap; gap:1.25rem; padding:0.9rem 0 1.1rem; font-size:0.8rem; color:var(--ink-secondary);}
+.legend .item{display:flex; align-items:center; gap:0.4rem;}
+.legend .swatch{width:18px; height:10px; border-radius:2px; flex:none;}
+.legend .line{width:18px; height:2px; border-radius:1px; flex:none;}
+
+.notes{display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:1.25rem; margin-top:0.5rem;}
+.note{background:var(--surface-raised); border:1px solid var(--border); border-radius:14px; padding:1.1rem 1.25rem;}
+.note h3{margin:0 0 0.5rem; font-size:0.92rem; font-weight:600;}
+.note p{margin:0 0 0.5rem; font-size:0.86rem; color:var(--ink-secondary); line-height:1.55;}
+.note p:last-child{margin-bottom:0;}
+.note code{font-family:var(--font-mono); font-size:0.82em; background:var(--band-05); padding:0.1em 0.35em; border-radius:4px;}
+
+table.data{width:100%; border-collapse:collapse; font-size:0.82rem; font-family:var(--font-mono); margin-top:0.5rem;}
+table.data caption{text-align:left; font-family:var(--font-body); font-size:0.85rem; color:var(--ink-secondary); margin-bottom:0.5rem;}
+table.data th, table.data td{text-align:right; padding:0.4rem 0.6rem; border-bottom:1px solid var(--border); font-variant-numeric:tabular-nums;}
+table.data th:first-child, table.data td:first-child{text-align:left;}
+table.data th{color:var(--ink-muted); font-weight:500; font-size:0.72rem; text-transform:uppercase; letter-spacing:0.04em;}
+details summary{cursor:pointer; font-size:0.82rem; color:var(--ink-secondary); margin-top:0.75rem;}
+.scroll-x{overflow-x:auto;}
+
+footer{margin-top:2.5rem; font-size:0.78rem; color:var(--ink-muted); line-height:1.6;}
+</style>
+
+<div class="page">
+  <p class="eyebrow">Lake Jesup &middot; St. Johns River Basin</p>
+  <h1>How High, How Likely</h1>
+  <p class="byline" id="byline">Loading current conditions&hellip;</p>
+
+  <div class="stat-row" id="statRow"></div>
+
+  <div class="chart-card">
+    <h2>Compare the two forecasts</h2>
+    <p class="chart-sub">Drag the line (mouse or touch) to see what each method alone says at any
+      point in time. It starts where NOAA/NWS's own forecast currently ends &mdash; to its left is
+      always NWS's guidance, to its right <b style="color:var(--accent-line-alt)">Personal 2.0</b>, this
+      project's own independent model, completing the forecast past where NWS's own guidance ends.</p>
+    <p class="readout" id="compareReadout"></p>
+    <div class="chart-wrap">
+      <svg id="chartCompare" width="920" height="420" viewBox="0 0 920 420" preserveAspectRatio="xMidYMid meet" style="aspect-ratio:920/420"></svg>
+    </div>
+    <div class="legend" id="legendCompare"></div>
+  </div>
+
+  <div class="chart-grid">
+    <div class="chart-card">
+      <h2>NWS-based forecast</h2>
+      <p class="chart-sub" id="nwsSummary"></p>
+      <div class="chart-wrap">
+        <svg id="chartNws" width="560" height="380" viewBox="0 0 560 380" preserveAspectRatio="xMidYMid meet" style="aspect-ratio:560/380"></svg>
+        <div class="tooltip" id="tooltipNws"></div>
+      </div>
+      <div class="legend" id="legendNws"></div>
+    </div>
+    <div class="chart-card">
+      <h2>Personal 2.0</h2>
+      <p class="chart-sub" id="p2Summary"></p>
+      <div class="chart-wrap">
+        <svg id="chartP2" width="560" height="380" viewBox="0 0 560 380" preserveAspectRatio="xMidYMid meet" style="aspect-ratio:560/380"></svg>
+        <div class="tooltip" id="tooltipP2"></div>
+      </div>
+      <div class="legend" id="legendP2"></div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <div class="note">
+      <h3>Why two separate forecasts</h3>
+      <p>Lake Jesup has no NWS forecast point of its own, so the <b style="color:var(--accent-line)">NWS-based
+      chart</b> is NOAA/NWS's own deterministic forecast for Lake Harney and Lake Monroe, translated
+      to Jesup &mdash; the most authoritative near-term guidance available, issued every 6 hours, for
+      about 5 days out.</p>
+      <p>The <b style="color:var(--accent-line-alt)">Personal 2.0 chart</b> is this project's own,
+      entirely independent 6-hourly model (rainfall + staged Wekiva River + chain-propagated ocean
+      surge), extending to 8 days since NWS's own river forecast doesn't reach that far, and
+      completing the compare chart above past where NWS's guidance ends. (Its forecast horizon
+      stops at 8 days on purpose &mdash; that's where real rainfall forecast data runs out; beyond
+      that the error grows too fast to be worth showing.) Where the two disagree, that's real
+      information, not a rendering issue &mdash; NWS's fuller hydrologic model is the one to trust
+      more for the near term.</p>
+    </div>
+    <div class="note">
+      <h3>Time resolution</h3>
+      <p>NWS's river forecast is genuinely <b>6-hourly</b> for about the first
+      <span id="nwsHorizonNote">5</span> days, the finest grain their own real-time hydrologic model
+      offers. Personal 2.0 matches that 6-hourly cadence for its full 8-day horizon, built from
+      USGS's instantaneous (not daily-mean) gauge data &mdash; so neither chart here ever reports
+      false sub-daily precision it can't back up.</p>
+    </div>
+    <div class="note">
+      <h3>Where the bands come from</h3>
+      <p>Each percentile band width is this project's own out-of-sample error at that much lead time
+      (<code>per_horizon_rmse_personal2.json</code>), measured against 2022 held out from training,
+      then converted to percentiles assuming a normal error distribution. It is <b>not</b> NOAA's
+      HEFS ensemble (no public numeric feed exists for that; see the project notes for how to read
+      it off their chart images manually) &mdash; NWS's own chart above borrows this same curve for
+      its band, since no equivalent number exists for their forecast specifically.</p>
+    </div>
+  </div>
+
+  <div class="chart-card">
+    <h2>Share this forecast</h2>
+    <p class="chart-sub">A compact, phone-friendly version of the NWS-based forecast above, sized
+      for social media. Regenerated alongside this page from the same live snapshot &mdash; see
+      <code>build_everything.py</code>.</p>
+    <img src="social_graphic.png" alt="Lake Jesup NWS forecast share card"
+         style="width:100%; max-width:480px; display:block; margin:0 auto; border:1px solid var(--border);">
+  </div>
+
+  <details>
+    <summary>View the underlying data as a table</summary>
+    <div class="scroll-x">
+      <table class="data" id="dataTable">
+        <caption>Every forecast point from both methods, combined. All elevations in NAVD88.</caption>
+      </table>
+    </div>
+  </details>
+
+  <footer id="footer"></footer>
+</div>
+
+<script>
+const DATA = {
+ "generated_at": "2026-12-10T12:06:42.047948+00:00",
+ "last_jesup": 8.58,
+ "last_jesup_time": "2026-12-10 06:30:00-05:00",
+ "jesup_is_estimated": true,
+ "last_harney": 10.61,
+ "last_monroe": 7.83,
+ "bias": 0.035,
+ "nws_issued_harney": "2026-12-10T00:42:00Z",
+ "nws_issued_monroe": "2026-12-10T00:33:00Z",
+ "nws_max_days": 6.5,
+ "nws_hefs_points_used": 26,
+ "nws_hefs_points_total": 28,
+ "nws_hefs_fallback_note": null,
+ "points": [
+  {
+   "date": "2026-12-10T12:06:42.047948+00:00",
+   "days_ahead": 0.0,
+   "median": 8.584,
+   "harney": 10.61,
+   "monroe": 7.83,
+   "source": "observed",
+   "estimated": true
+  },
+  {
+   "date": "2026-12-10T18:00:00Z",
+   "days_ahead": 0.245,
+   "median": 8.613,
+   "harney": 10.7,
+   "monroe": 7.85,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.603,
+   "p25": 8.609,
+   "p50": 8.613,
+   "p75": 8.618,
+   "p95": 8.627
+  },
+  {
+   "date": "2026-12-11T00:00:00Z",
+   "days_ahead": 0.495,
+   "median": 8.604,
+   "harney": 10.6,
+   "monroe": 7.85,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.595,
+   "p25": 8.6,
+   "p50": 8.604,
+   "p75": 8.61,
+   "p95": 8.619
+  },
+  {
+   "date": "2026-12-11T06:00:00Z",
+   "days_ahead": 0.745,
+   "median": 8.577,
+   "harney": 10.6,
+   "monroe": 7.85,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.512,
+   "p25": 8.55,
+   "p50": 8.577,
+   "p75": 8.605,
+   "p95": 8.645
+  },
+  {
+   "date": "2026-12-11T12:00:00Z",
+   "days_ahead": 0.995,
+   "median": 8.54,
+   "harney": 10.6,
+   "monroe": 7.75,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.475,
+   "p25": 8.513,
+   "p50": 8.54,
+   "p75": 8.572,
+   "p95": 8.62
+  },
+  {
+   "date": "2026-12-11T18:00:00Z",
+   "days_ahead": 1.245,
+   "median": 8.513,
+   "harney": 10.6,
+   "monroe": 7.75,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.448,
+   "p25": 8.486,
+   "p50": 8.513,
+   "p75": 8.549,
+   "p95": 8.602
+  },
+  {
+   "date": "2026-12-12T00:00:00Z",
+   "days_ahead": 1.495,
+   "median": 8.496,
+   "harney": 10.5,
+   "monroe": 7.75,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.431,
+   "p25": 8.47,
+   "p50": 8.496,
+   "p75": 8.535,
+   "p95": 8.59
+  },
+  {
+   "date": "2026-12-12T06:00:00Z",
+   "days_ahead": 1.745,
+   "median": 8.488,
+   "harney": 10.5,
+   "monroe": 7.75,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.398,
+   "p25": 8.451,
+   "p50": 8.488,
+   "p75": 8.538,
+   "p95": 8.61
+  },
+  {
+   "date": "2026-12-12T12:00:00Z",
+   "days_ahead": 1.995,
+   "median": 8.469,
+   "harney": 10.5,
+   "monroe": 7.75,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.379,
+   "p25": 8.432,
+   "p50": 8.469,
+   "p75": 8.519,
+   "p95": 8.592
+  },
+  {
+   "date": "2026-12-12T18:00:00Z",
+   "days_ahead": 2.245,
+   "median": 8.424,
+   "harney": 10.5,
+   "monroe": 7.65,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.334,
+   "p25": 8.386,
+   "p50": 8.424,
+   "p75": 8.476,
+   "p95": 8.552
+  },
+  {
+   "date": "2026-12-13T00:00:00Z",
+   "days_ahead": 2.495,
+   "median": 8.388,
+   "harney": 10.4,
+   "monroe": 7.65,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.298,
+   "p25": 8.352,
+   "p50": 8.388,
+   "p75": 8.446,
+   "p95": 8.528
+  },
+  {
+   "date": "2026-12-13T06:00:00Z",
+   "days_ahead": 2.745,
+   "median": 8.38,
+   "harney": 10.4,
+   "monroe": 7.65,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.28,
+   "p25": 8.339,
+   "p50": 8.38,
+   "p75": 8.445,
+   "p95": 8.539
+  },
+  {
+   "date": "2026-12-13T12:00:00Z",
+   "days_ahead": 2.995,
+   "median": 8.38,
+   "harney": 10.4,
+   "monroe": 7.65,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.28,
+   "p25": 8.339,
+   "p50": 8.38,
+   "p75": 8.448,
+   "p95": 8.544
+  },
+  {
+   "date": "2026-12-13T18:00:00Z",
+   "days_ahead": 3.245,
+   "median": 8.38,
+   "harney": 10.4,
+   "monroe": 7.65,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.28,
+   "p25": 8.339,
+   "p50": 8.38,
+   "p75": 8.45,
+   "p95": 8.55
+  },
+  {
+   "date": "2026-12-14T00:00:00Z",
+   "days_ahead": 3.495,
+   "median": 8.353,
+   "harney": 10.4,
+   "monroe": 7.65,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.253,
+   "p25": 8.312,
+   "p50": 8.353,
+   "p75": 8.425,
+   "p95": 8.529
+  },
+  {
+   "date": "2026-12-14T06:00:00Z",
+   "days_ahead": 3.745,
+   "median": 8.3,
+   "harney": 10.3,
+   "monroe": 7.55,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.193,
+   "p25": 8.256,
+   "p50": 8.3,
+   "p75": 8.375,
+   "p95": 8.484
+  },
+  {
+   "date": "2026-12-14T12:00:00Z",
+   "days_ahead": 3.995,
+   "median": 8.273,
+   "harney": 10.3,
+   "monroe": 7.55,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.166,
+   "p25": 8.229,
+   "p50": 8.273,
+   "p75": 8.351,
+   "p95": 8.463
+  },
+  {
+   "date": "2026-12-14T18:00:00Z",
+   "days_ahead": 4.245,
+   "median": 8.273,
+   "harney": 10.3,
+   "monroe": 7.55,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.166,
+   "p25": 8.229,
+   "p50": 8.273,
+   "p75": 8.352,
+   "p95": 8.467
+  },
+  {
+   "date": "2026-12-15T00:00:00Z",
+   "days_ahead": 4.495,
+   "median": 8.265,
+   "harney": 10.3,
+   "monroe": 7.55,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.158,
+   "p25": 8.221,
+   "p50": 8.265,
+   "p75": 8.346,
+   "p95": 8.463
+  },
+  {
+   "date": "2026-12-15T06:00:00Z",
+   "days_ahead": 4.745,
+   "median": 8.249,
+   "harney": 10.2,
+   "monroe": 7.55,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.137,
+   "p25": 8.203,
+   "p50": 8.249,
+   "p75": 8.333,
+   "p95": 8.456
+  },
+  {
+   "date": "2026-12-15T12:00:00Z",
+   "days_ahead": 4.995,
+   "median": 8.222,
+   "harney": 10.2,
+   "monroe": 7.55,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.11,
+   "p25": 8.176,
+   "p50": 8.222,
+   "p75": 8.309,
+   "p95": 8.434
+  },
+  {
+   "date": "2026-12-15T18:00:00Z",
+   "days_ahead": 5.245,
+   "median": 8.185,
+   "harney": 10.2,
+   "monroe": 7.45,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.072,
+   "p25": 8.139,
+   "p50": 8.185,
+   "p75": 8.284,
+   "p95": 8.427
+  },
+  {
+   "date": "2026-12-16T00:00:00Z",
+   "days_ahead": 5.495,
+   "median": 8.166,
+   "harney": 10.2,
+   "monroe": 7.45,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.054,
+   "p25": 8.12,
+   "p50": 8.166,
+   "p75": 8.278,
+   "p95": 8.439
+  },
+  {
+   "date": "2026-12-16T06:00:00Z",
+   "days_ahead": 5.745,
+   "median": 8.166,
+   "harney": 10.2,
+   "monroe": 7.45,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.05,
+   "p25": 8.118,
+   "p50": 8.166,
+   "p75": 8.295,
+   "p95": 8.481
+  },
+  {
+   "date": "2026-12-16T12:00:00Z",
+   "days_ahead": 5.995,
+   "median": 8.166,
+   "harney": 10.2,
+   "monroe": 7.45,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.05,
+   "p25": 8.118,
+   "p50": 8.166,
+   "p75": 8.307,
+   "p95": 8.51
+  },
+  {
+   "date": "2026-12-16T18:00:00Z",
+   "days_ahead": 6.245,
+   "median": 8.166,
+   "harney": 10.2,
+   "monroe": 7.45,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.05,
+   "p25": 8.118,
+   "p50": 8.166,
+   "p75": 8.318,
+   "p95": 8.537
+  },
+  {
+   "date": "2026-12-17T00:00:00Z",
+   "days_ahead": 6.495,
+   "median": 8.166,
+   "harney": 10.2,
+   "monroe": 7.45,
+   "source": "nws",
+   "nws_sigma_source": "hefs",
+   "p05": 8.049,
+   "p25": 8.118,
+   "p50": 8.166,
+   "p75": 8.327,
+   "p95": 8.558
+  },
+  {
+   "date": "2026-12-17T00:00:00+00:00",
+   "days_ahead": 6.495,
+   "median": 8.646,
+   "harney": 11.07,
+   "monroe": 7.73,
+   "source": "personal2",
+   "severity": 0.287,
+   "p05": 8.384,
+   "p25": 8.539,
+   "p50": 8.646,
+   "p75": 8.754,
+   "p95": 8.909
+  },
+  {
+   "date": "2026-12-17T06:00:00+00:00",
+   "days_ahead": 6.745,
+   "median": 8.614,
+   "harney": 11.03,
+   "monroe": 7.71,
+   "source": "personal2",
+   "severity": 0.267,
+   "p05": 8.35,
+   "p25": 8.506,
+   "p50": 8.614,
+   "p75": 8.722,
+   "p95": 8.878
+  },
+  {
+   "date": "2026-12-17T12:00:00+00:00",
+   "days_ahead": 6.995,
+   "median": 8.578,
+   "harney": 10.98,
+   "monroe": 7.68,
+   "source": "personal2",
+   "severity": 0.242,
+   "p05": 8.315,
+   "p25": 8.47,
+   "p50": 8.578,
+   "p75": 8.686,
+   "p95": 8.841
+  },
+  {
+   "date": "2026-12-17T18:00:00+00:00",
+   "days_ahead": 7.245,
+   "median": 8.544,
+   "harney": 10.93,
+   "monroe": 7.66,
+   "source": "personal2",
+   "severity": 0.216,
+   "p05": 8.282,
+   "p25": 8.437,
+   "p50": 8.544,
+   "p75": 8.652,
+   "p95": 8.807
+  },
+  {
+   "date": "2026-12-18T00:00:00+00:00",
+   "days_ahead": 7.495,
+   "median": 8.513,
+   "harney": 10.88,
+   "monroe": 7.64,
+   "source": "personal2",
+   "severity": 0.191,
+   "p05": 8.25,
+   "p25": 8.405,
+   "p50": 8.513,
+   "p75": 8.621,
+   "p95": 8.776
+  },
+  {
+   "date": "2026-12-18T06:00:00+00:00",
+   "days_ahead": 7.745,
+   "median": 8.489,
+   "harney": 10.86,
+   "monroe": 7.62,
+   "source": "personal2",
+   "severity": 0.192,
+   "p05": 8.22,
+   "p25": 8.379,
+   "p50": 8.489,
+   "p75": 8.599,
+   "p95": 8.758
+  }
+ ],
+ "points_p2_full": [
+  {
+   "date": "2026-12-10T06:00:00+00:00",
+   "days_ahead": -0.255,
+   "median": 8.595,
+   "harney": 10.62,
+   "monroe": 7.84,
+   "source": "observed"
+  },
+  {
+   "date": "2026-12-10T12:00:00+00:00",
+   "days_ahead": -0.005,
+   "median": 8.573,
+   "harney": 10.59,
+   "monroe": 7.82,
+   "source": "personal2",
+   "severity": 0.026,
+   "p05": 8.538,
+   "p25": 8.559,
+   "p50": 8.573,
+   "p75": 8.587,
+   "p95": 8.607
+  },
+  {
+   "date": "2026-12-10T18:00:00+00:00",
+   "days_ahead": 0.245,
+   "median": 8.549,
+   "harney": 10.57,
+   "monroe": 7.8,
+   "source": "personal2",
+   "severity": 0.052,
+   "p05": 8.502,
+   "p25": 8.53,
+   "p50": 8.549,
+   "p75": 8.569,
+   "p95": 8.596
+  },
+  {
+   "date": "2026-12-11T00:00:00+00:00",
+   "days_ahead": 0.495,
+   "median": 8.525,
+   "harney": 10.55,
+   "monroe": 7.78,
+   "source": "personal2",
+   "severity": 0.077,
+   "p05": 8.466,
+   "p25": 8.501,
+   "p50": 8.525,
+   "p75": 8.55,
+   "p95": 8.585
+  },
+  {
+   "date": "2026-12-11T06:00:00+00:00",
+   "days_ahead": 0.745,
+   "median": 8.495,
+   "harney": 10.51,
+   "monroe": 7.76,
+   "source": "personal2",
+   "severity": 0.103,
+   "p05": 8.422,
+   "p25": 8.465,
+   "p50": 8.495,
+   "p75": 8.525,
+   "p95": 8.568
+  },
+  {
+   "date": "2026-12-11T12:00:00+00:00",
+   "days_ahead": 0.995,
+   "median": 8.481,
+   "harney": 10.49,
+   "monroe": 7.75,
+   "source": "personal2",
+   "severity": 0.128,
+   "p05": 8.395,
+   "p25": 8.446,
+   "p50": 8.481,
+   "p75": 8.515,
+   "p95": 8.566
+  },
+  {
+   "date": "2026-12-11T18:00:00+00:00",
+   "days_ahead": 1.245,
+   "median": 8.455,
+   "harney": 10.46,
+   "monroe": 7.73,
+   "source": "personal2",
+   "severity": 0.155,
+   "p05": 8.357,
+   "p25": 8.415,
+   "p50": 8.455,
+   "p75": 8.495,
+   "p95": 8.553
+  },
+  {
+   "date": "2026-12-12T00:00:00+00:00",
+   "days_ahead": 1.495,
+   "median": 8.43,
+   "harney": 10.44,
+   "monroe": 7.71,
+   "source": "personal2",
+   "severity": 0.18,
+   "p05": 8.319,
+   "p25": 8.385,
+   "p50": 8.43,
+   "p75": 8.476,
+   "p95": 8.541
+  },
+  {
+   "date": "2026-12-12T06:00:00+00:00",
+   "days_ahead": 1.745,
+   "median": 8.405,
+   "harney": 10.41,
+   "monroe": 7.68,
+   "source": "personal2",
+   "severity": 0.205,
+   "p05": 8.281,
+   "p25": 8.354,
+   "p50": 8.405,
+   "p75": 8.456,
+   "p95": 8.529
+  },
+  {
+   "date": "2026-12-12T12:00:00+00:00",
+   "days_ahead": 1.995,
+   "median": 8.379,
+   "harney": 10.39,
+   "monroe": 7.66,
+   "source": "personal2",
+   "severity": 0.23,
+   "p05": 8.242,
+   "p25": 8.323,
+   "p50": 8.379,
+   "p75": 8.435,
+   "p95": 8.515
+  },
+  {
+   "date": "2026-12-12T18:00:00+00:00",
+   "days_ahead": 2.245,
+   "median": 8.351,
+   "harney": 10.36,
+   "monroe": 7.64,
+   "source": "personal2",
+   "severity": 0.256,
+   "p05": 8.202,
+   "p25": 8.29,
+   "p50": 8.351,
+   "p75": 8.412,
+   "p95": 8.5
+  },
+  {
+   "date": "2026-12-13T00:00:00+00:00",
+   "days_ahead": 2.495,
+   "median": 8.323,
+   "harney": 10.33,
+   "monroe": 7.61,
+   "source": "personal2",
+   "severity": 0.282,
+   "p05": 8.161,
+   "p25": 8.257,
+   "p50": 8.323,
+   "p75": 8.389,
+   "p95": 8.485
+  },
+  {
+   "date": "2026-12-13T06:00:00+00:00",
+   "days_ahead": 2.745,
+   "median": 8.294,
+   "harney": 10.3,
+   "monroe": 7.59,
+   "source": "personal2",
+   "severity": 0.307,
+   "p05": 8.119,
+   "p25": 8.222,
+   "p50": 8.294,
+   "p75": 8.366,
+   "p95": 8.469
+  },
+  {
+   "date": "2026-12-13T12:00:00+00:00",
+   "days_ahead": 2.995,
+   "median": 8.297,
+   "harney": 10.29,
+   "monroe": 7.6,
+   "source": "personal2",
+   "severity": 0.331,
+   "p05": 8.109,
+   "p25": 8.22,
+   "p50": 8.297,
+   "p75": 8.373,
+   "p95": 8.484
+  },
+  {
+   "date": "2026-12-13T18:00:00+00:00",
+   "days_ahead": 3.245,
+   "median": 8.296,
+   "harney": 10.3,
+   "monroe": 7.6,
+   "source": "personal2",
+   "severity": 0.331,
+   "p05": 8.103,
+   "p25": 8.217,
+   "p50": 8.296,
+   "p75": 8.376,
+   "p95": 8.49
+  },
+  {
+   "date": "2026-12-14T00:00:00+00:00",
+   "days_ahead": 3.495,
+   "median": 8.308,
+   "harney": 10.32,
+   "monroe": 7.6,
+   "source": "personal2",
+   "severity": 0.319,
+   "p05": 8.112,
+   "p25": 8.228,
+   "p50": 8.308,
+   "p75": 8.389,
+   "p95": 8.505
+  },
+  {
+   "date": "2026-12-14T06:00:00+00:00",
+   "days_ahead": 3.745,
+   "median": 8.311,
+   "harney": 10.33,
+   "monroe": 7.6,
+   "source": "personal2",
+   "severity": 0.315,
+   "p05": 8.11,
+   "p25": 8.229,
+   "p50": 8.311,
+   "p75": 8.394,
+   "p95": 8.513
+  },
+  {
+   "date": "2026-12-14T12:00:00+00:00",
+   "days_ahead": 3.995,
+   "median": 8.333,
+   "harney": 10.37,
+   "monroe": 7.62,
+   "source": "personal2",
+   "severity": 0.286,
+   "p05": 8.132,
+   "p25": 8.251,
+   "p50": 8.333,
+   "p75": 8.415,
+   "p95": 8.533
+  },
+  {
+   "date": "2026-12-14T18:00:00+00:00",
+   "days_ahead": 4.245,
+   "median": 8.363,
+   "harney": 10.42,
+   "monroe": 7.63,
+   "source": "personal2",
+   "severity": 0.233,
+   "p05": 8.17,
+   "p25": 8.284,
+   "p50": 8.363,
+   "p75": 8.442,
+   "p95": 8.556
+  },
+  {
+   "date": "2026-12-15T00:00:00+00:00",
+   "days_ahead": 4.495,
+   "median": 8.399,
+   "harney": 10.48,
+   "monroe": 7.66,
+   "source": "personal2",
+   "severity": 0.179,
+   "p05": 8.214,
+   "p25": 8.323,
+   "p50": 8.399,
+   "p75": 8.475,
+   "p95": 8.584
+  },
+  {
+   "date": "2026-12-15T06:00:00+00:00",
+   "days_ahead": 4.745,
+   "median": 8.421,
+   "harney": 10.54,
+   "monroe": 7.66,
+   "source": "personal2",
+   "severity": 0.17,
+   "p05": 8.232,
+   "p25": 8.344,
+   "p50": 8.421,
+   "p75": 8.499,
+   "p95": 8.611
+  },
+  {
+   "date": "2026-12-15T12:00:00+00:00",
+   "days_ahead": 4.995,
+   "median": 8.456,
+   "harney": 10.6,
+   "monroe": 7.68,
+   "source": "personal2",
+   "severity": 0.153,
+   "p05": 8.265,
+   "p25": 8.378,
+   "p50": 8.456,
+   "p75": 8.534,
+   "p95": 8.647
+  },
+  {
+   "date": "2026-12-15T18:00:00+00:00",
+   "days_ahead": 5.245,
+   "median": 8.504,
+   "harney": 10.68,
+   "monroe": 7.71,
+   "source": "personal2",
+   "severity": 0.127,
+   "p05": 8.314,
+   "p25": 8.426,
+   "p50": 8.504,
+   "p75": 8.582,
+   "p95": 8.695
+  },
+  {
+   "date": "2026-12-16T00:00:00+00:00",
+   "days_ahead": 5.495,
+   "median": 8.541,
+   "harney": 10.75,
+   "monroe": 7.73,
+   "source": "personal2",
+   "severity": 0.122,
+   "p05": 8.346,
+   "p25": 8.461,
+   "p50": 8.541,
+   "p75": 8.621,
+   "p95": 8.736
+  },
+  {
+   "date": "2026-12-16T06:00:00+00:00",
+   "days_ahead": 5.745,
+   "median": 8.589,
+   "harney": 10.87,
+   "monroe": 7.74,
+   "source": "personal2",
+   "severity": 0.193,
+   "p05": 8.369,
+   "p25": 8.499,
+   "p50": 8.589,
+   "p75": 8.679,
+   "p95": 8.808
+  },
+  {
+   "date": "2026-12-16T12:00:00+00:00",
+   "days_ahead": 5.995,
+   "median": 8.638,
+   "harney": 10.99,
+   "monroe": 7.75,
+   "source": "personal2",
+   "severity": 0.256,
+   "p05": 8.395,
+   "p25": 8.538,
+   "p50": 8.638,
+   "p75": 8.737,
+   "p95": 8.88
+  },
+  {
+   "date": "2026-12-16T18:00:00+00:00",
+   "days_ahead": 6.245,
+   "median": 8.662,
+   "harney": 11.07,
+   "monroe": 7.75,
+   "source": "personal2",
+   "severity": 0.29,
+   "p05": 8.405,
+   "p25": 8.557,
+   "p50": 8.662,
+   "p75": 8.768,
+   "p95": 8.92
+  },
+  {
+   "date": "2026-12-17T00:00:00+00:00",
+   "days_ahead": 6.495,
+   "median": 8.646,
+   "harney": 11.07,
+   "monroe": 7.73,
+   "source": "personal2",
+   "severity": 0.287,
+   "p05": 8.384,
+   "p25": 8.539,
+   "p50": 8.646,
+   "p75": 8.754,
+   "p95": 8.909
+  },
+  {
+   "date": "2026-12-17T06:00:00+00:00",
+   "days_ahead": 6.745,
+   "median": 8.614,
+   "harney": 11.03,
+   "monroe": 7.71,
+   "source": "personal2",
+   "severity": 0.267,
+   "p05": 8.35,
+   "p25": 8.506,
+   "p50": 8.614,
+   "p75": 8.722,
+   "p95": 8.878
+  },
+  {
+   "date": "2026-12-17T12:00:00+00:00",
+   "days_ahead": 6.995,
+   "median": 8.578,
+   "harney": 10.98,
+   "monroe": 7.68,
+   "source": "personal2",
+   "severity": 0.242,
+   "p05": 8.315,
+   "p25": 8.47,
+   "p50": 8.578,
+   "p75": 8.686,
+   "p95": 8.841
+  },
+  {
+   "date": "2026-12-17T18:00:00+00:00",
+   "days_ahead": 7.245,
+   "median": 8.544,
+   "harney": 10.93,
+   "monroe": 7.66,
+   "source": "personal2",
+   "severity": 0.216,
+   "p05": 8.282,
+   "p25": 8.437,
+   "p50": 8.544,
+   "p75": 8.652,
+   "p95": 8.807
+  },
+  {
+   "date": "2026-12-18T00:00:00+00:00",
+   "days_ahead": 7.495,
+   "median": 8.513,
+   "harney": 10.88,
+   "monroe": 7.64,
+   "source": "personal2",
+   "severity": 0.191,
+   "p05": 8.25,
+   "p25": 8.405,
+   "p50": 8.513,
+   "p75": 8.621,
+   "p95": 8.776
+  },
+  {
+   "date": "2026-12-18T06:00:00+00:00",
+   "days_ahead": 7.745,
+   "median": 8.489,
+   "harney": 10.86,
+   "monroe": 7.62,
+   "source": "personal2",
+   "severity": 0.192,
+   "p05": 8.22,
+   "p25": 8.379,
+   "p50": 8.489,
+   "p75": 8.599,
+   "p95": 8.758
+  }
+ ],
+ "storm_peaks": [
+  {
+   "label": "Frances 2004",
+   "value": 6.01
+  },
+  {
+   "label": "Jeanne 2004",
+   "value": 6.7
+  },
+  {
+   "label": "TS Fay 2008",
+   "value": 7.52
+  },
+  {
+   "label": "Irma 2017",
+   "value": 7.0
+  },
+  {
+   "label": "Ian 2022",
+   "value": 8.74
+  },
+  {
+   "label": "Nicole 2022",
+   "value": 6.63
+  },
+  {
+   "label": "Milton 2024",
+   "value": 6.75
+  },
+  {
+   "label": "Thanksgiving 2026 (\"Kyle\")",
+   "value": 9.21
+  }
+ ]
+};
+
+function fmtDate(iso){
+  const d = new Date(iso);
+  return d.toLocaleDateString(undefined,{month:'short',day:'numeric'}) + ' ' +
+         d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+}
+/** "5 pm" / "5:30 pm" - compact 12-hour time, no leading zero, lowercase am/pm. */
+function compactTime(d){
+  let h = d.getHours();
+  const ampm = h>=12 ? 'pm' : 'am';
+  h = h%12; if(h===0) h=12;
+  const mins = d.getMinutes();
+  return mins===0 ? `${h} ${ampm}` : `${h}:${String(mins).padStart(2,'0')} ${ampm}`;
+}
+/** "Wed (12/31 @ 5 pm)" - human-friendly date+time, used wherever this chart used to show a
+    bare "X.X days out"/"X.Xd ago" number instead. */
+function fmtDateWeekday(d){
+  if(!(d instanceof Date)) d = new Date(d);
+  const wd = d.toLocaleDateString(undefined,{weekday:'short'});
+  const md = (d.getMonth()+1)+'/'+d.getDate();
+  return `${wd} (${md} @ ${compactTime(d)})`;
+}
+const svgns = 'http://www.w3.org/2000/svg';
+function el(tag,attrs){
+  const e = document.createElementNS(svgns,tag);
+  for(const k in attrs) e.setAttribute(k,attrs[k]);
+  return e;
+}
+/** Linear-interpolate `key` at `days` within an ascending-by-days_ahead point list.
+    Returns null outside the list's own domain (no data to show there). */
+function interpAt(points, days, key){
+  if(!points.length) return null;
+  if(days < points[0].days_ahead || days > points[points.length-1].days_ahead) return null;
+  for(let i=0;i<points.length-1;i++){
+    const a=points[i], b=points[i+1];
+    if(days>=a.days_ahead && days<=b.days_ahead){
+      if(a[key]===undefined || b[key]===undefined) return null;
+      const t = b.days_ahead>a.days_ahead ? (days-a.days_ahead)/(b.days_ahead-a.days_ahead) : 0;
+      return a[key] + t*(b[key]-a[key]);
+    }
+  }
+  return points[points.length-1][key];
+}
+
+const allPoints = DATA.points;
+const observed = allPoints.find(p=>p.source==='observed');
+const nwsMax = DATA.nws_max_days;
+const nwsSeries = allPoints.filter(p=>p.source==='observed'||p.source==='nws');
+const p2Series = DATA.points_p2_full;
+
+document.getElementById('byline').innerHTML =
+  `Generated <b>${fmtDate(DATA.generated_at)}</b> from live USGS/NOAA/SJRWMD data &middot; ` +
+  `NWS guidance issued ${fmtDate(DATA.nws_issued_harney)} &middot; ` +
+  `all elevations <b>NAVD88</b>`;
+document.getElementById('nwsHorizonNote').textContent = nwsMax.toFixed(0);
+
+function peakOf(points){ return points.reduce((a,b)=> b.median>a.median? b:a, points[0]); }
+const nwsPeak = peakOf(nwsSeries);
+const p2Peak = peakOf(p2Series);
+const overallPeak = nwsPeak.median>=p2Peak.median ? nwsPeak : p2Peak;
+
+const stats = [
+  {label:'Jesup now', value:observed.median.toFixed(2)+' ft', sub:new Date(DATA.last_jesup_time).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})},
+  {label:'Harney now', value:DATA.last_harney.toFixed(2)+' ft', sub:'USGS 02234000 · NAVD88'},
+  {label:'Monroe now', value:DATA.last_monroe.toFixed(2)+' ft', sub:'USGS 02234500 · NAVD88'},
+  {label:'Highest projected crest', value:overallPeak.median.toFixed(2)+' ft', sub:fmtDateWeekday(overallPeak.date)},
+];
+document.getElementById('statRow').innerHTML = stats.map(s=>
+  `<div class="stat"><div class="label">${s.label}</div><div class="value">${s.value}</div><div class="sub">${s.sub}</div></div>`
+).join('');
+
+document.getElementById('nwsSummary').textContent =
+  `NOAA/NWS's own hydrologic model projects a peak of ${nwsPeak.median.toFixed(2)} ft around ` +
+  `${fmtDateWeekday(nwsPeak.date)}, within the window it currently covers.`;
+const p2AnchorLagDays = -p2Series[0].days_ahead;
+document.getElementById('p2Summary').textContent =
+  `Personal 2.0, this project's independent model (no NWS input), projects a peak of ${p2Peak.median.toFixed(2)} ft ` +
+  `around ${fmtDateWeekday(p2Peak.date)} — real but modest skill, ` +
+  `a cross-check rather than a replacement for NWS, and the one that completes the picture past where NWS's own ` +
+  `guidance ends. Its own starting point, below, sits about ${p2AnchorLagDays.toFixed(2)} days behind the live ` +
+  `reading above (USGS's instantaneous feed needs a short window to finalize).`;
+
+// ---------------------------------------------------------------------------
+// Shared chart-building helpers
+// ---------------------------------------------------------------------------
+function buildScales(pointLists, W, H, M){
+  const all = [].concat(...pointLists);
+  // minDays always includes 0 ("now") even if every point is at a positive offset, so "now"
+  // stays a stable reference line; it can go negative when a series' own reference bin (e.g.
+  // Personal 2.0's USGS instantaneous-feed baseline) is slightly in the past relative to live "now".
+  const minDays = Math.min(0, ...all.map(p=>p.days_ahead));
+  const maxDays = Math.max(...all.map(p=>p.days_ahead));
+  const vals = all.flatMap(p=>[p.p05,p.p95,p.median].filter(v=>v!==undefined));
+  let yMin = Math.min(...vals), yMax = Math.max(...vals);
+  const pad = (yMax-yMin)*0.12 || 0.5;
+  yMin -= pad; yMax += pad;
+  const plotW=W-M.left-M.right, plotH=H-M.top-M.bottom;
+  const span = maxDays - minDays || 1;
+  return {
+    W,H,M,minDays,maxDays,yMin,yMax,plotW,plotH,
+    x: d => M.left + ((d-minDays)/span)*plotW,
+    y: v => M.top + plotH - ((v-yMin)/(yMax-yMin))*plotH,
+  };
+}
+const chartAnchorDate = new Date(DATA.last_jesup_time);
+function dateForDaysAhead(d){ return new Date(chartAnchorDate.getTime() + d*86400000); }
+function drawAxes(svg, s){
+  const step = (s.maxDays-s.minDays)>10 ? 2 : 1;
+  const dayTicks = [];
+  const firstTick = Math.ceil(s.minDays/step)*step;
+  for(let d=firstTick; d<=s.maxDays+0.001; d+=step) dayTicks.push(Math.round(d*10)/10);
+  dayTicks.forEach(d=>{
+    svg.appendChild(el('line',{class:'gridline',x1:s.x(d),x2:s.x(d),y1:s.M.top,y2:s.M.top+s.plotH}));
+    const dt = dateForDaysAhead(d);
+    const t = el('text',{class:'axis-label',x:s.x(d),y:s.H-26,'text-anchor':'middle'});
+    t.textContent = dt.toLocaleDateString(undefined,{weekday:'short'}); svg.appendChild(t);
+    const sub = el('text',{class:'axis-label-sub',x:s.x(d),y:s.H-13,'text-anchor':'middle'});
+    sub.textContent = dt.toLocaleDateString(undefined,{month:'short',day:'numeric'}) + ', ' + compactTime(dt);
+    svg.appendChild(sub);
+  });
+  const yTickCount = 5;
+  for(let i=0;i<=yTickCount;i++){
+    const v = s.yMin + (s.yMax-s.yMin)*i/yTickCount;
+    svg.appendChild(el('line',{class:'gridline',x1:s.M.left,x2:s.W-s.M.right,y1:s.y(v),y2:s.y(v)}));
+    const t = el('text',{class:'axis-label',x:s.M.left-8,y:s.y(v)+3,'text-anchor':'end'});
+    t.textContent = v.toFixed(1)+' ft'; svg.appendChild(t);
+  }
+}
+// Historical major-storm peak levels, shown only when that peak already falls within the range
+// this particular chart is currently plotting (never used to force the scale wider). Drawn
+// LAST, on top of the series paths/bands, so the dashed line and label stay legible rather than
+// sitting underneath the percentile fill.
+function drawStormPeaks(svg, s){
+  (DATA.storm_peaks || []).forEach(sp=>{
+    if(sp.value < s.yMin || sp.value > s.yMax) return;
+    const y = s.y(sp.value);
+    svg.appendChild(el('line',{class:'storm-peak-line', x1:s.M.left, x2:s.W-s.M.right, y1:y, y2:y}));
+    const lbl = el('text',{class:'storm-peak-label', x:s.W-s.M.right-4, y:y-4, 'text-anchor':'end'});
+    lbl.textContent = `${sp.label} — ${sp.value.toFixed(2)} ft`;
+    svg.appendChild(lbl);
+  });
+}
+function pathForList(points,key,s){
+  return points.filter(p=>p[key]!==undefined).map((p,i)=> (i===0?'M':'L') + s.x(p.days_ahead).toFixed(1)+','+s.y(p[key]).toFixed(1)).join(' ');
+}
+function areaForList(points,k1,k2,s){
+  const up = points.filter(p=>p[k1]!==undefined && p[k2]!==undefined);
+  if(up.length<2) return '';
+  const down = [...up].reverse();
+  const upPath = up.map((p,i)=> (i===0?'M':'L') + s.x(p.days_ahead).toFixed(1)+','+s.y(p[k1]).toFixed(1)).join(' ');
+  const downPath = down.map(p=> 'L'+s.x(p.days_ahead).toFixed(1)+','+s.y(p[k2]).toFixed(1)).join(' ');
+  return upPath+' '+downPath+' Z';
+}
+function nearestPoint(points, days){
+  let best=points[0], bd=Infinity;
+  for(const p of points){ const d=Math.abs(p.days_ahead-days); if(d<bd){bd=d;best=p;} }
+  return best;
+}
+function tooltipHtml(p, methodLabel){
+  let html = `<b>${fmtDate(p.date)}</b><br>median: ${p.median.toFixed(2)} ft`;
+  if(p.p05!==undefined) html += `<br>5-95%: ${p.p05.toFixed(2)}&ndash;${p.p95.toFixed(2)} ft<br>25-75%: ${p.p25.toFixed(2)}&ndash;${p.p75.toFixed(2)} ft`;
+  html += `<br>harney ${p.harney} · monroe ${p.monroe}<br><span style="opacity:0.7">${methodLabel}</span>`;
+  return html;
+}
+function attachHover(svg, hitArea, points, tooltipEl, s, methodLabel){
+  const hoverLine = el('line',{class:'hover-line', x1:0,x2:0,y1:s.M.top,y2:s.M.top+s.plotH});
+  svg.appendChild(hoverLine);
+  const hoverDot = el('circle',{class:'hover-dot', r:4.5, fill:'var(--accent-line)'});
+  svg.appendChild(hoverDot);
+  const chartWrap = svg.closest('.chart-wrap');
+  function show(clientX, clientY){
+    const rect = svg.getBoundingClientRect();
+    const mx = (clientX-rect.left)*(s.W/rect.width);
+    const days = s.minDays + ((mx-s.M.left)/s.plotW)*(s.maxDays-s.minDays);
+    const p = nearestPoint(points, days);
+    const px = s.x(p.days_ahead), py = s.y(p.median);
+    hoverLine.setAttribute('x1',px); hoverLine.setAttribute('x2',px); hoverLine.style.opacity=1;
+    hoverDot.setAttribute('cx',px); hoverDot.setAttribute('cy',py); hoverDot.style.opacity=1;
+    const wrapRect = chartWrap.getBoundingClientRect();
+    const toPx = v => v/s.W*rect.width;
+    tooltipEl.style.left = (rect.left-wrapRect.left+toPx(px)) + 'px';
+    tooltipEl.style.top = (rect.top-wrapRect.top+toPx(py)-10) + 'px';
+    tooltipEl.style.opacity = 1;
+    tooltipEl.innerHTML = tooltipHtml(p, methodLabel(p));
+  }
+  hitArea.addEventListener('mousemove', e=> show(e.clientX, e.clientY));
+  hitArea.addEventListener('mouseleave', ()=>{ hoverLine.style.opacity=0; hoverDot.style.opacity=0; tooltipEl.style.opacity=0; });
+}
+
+// ---------------------------------------------------------------------------
+// Single-series chart (used for both the NWS-only and Personal 2.0-only cards)
+// ---------------------------------------------------------------------------
+function renderSingleChart(svgId, tooltipId, legendId, points, colorVar, label){
+  const svg = document.getElementById(svgId);
+  const vb = svg.viewBox.baseVal.width ? {W:svg.viewBox.baseVal.width, H:svg.viewBox.baseVal.height} : {W:560,H:380};
+  const M = {top:20,right:24,bottom:48,left:46};
+  const s = buildScales([points], vb.W, vb.H, M);
+  drawAxes(svg, s);
+  svg.appendChild(el('path',{d:areaForList(points,'p05','p95',s), fill:'var(--band-05)'}));
+  svg.appendChild(el('path',{d:areaForList(points,'p25','p75',s), fill:'var(--band-25)'}));
+  svg.appendChild(el('path',{d:pathForList(points,'median',s), stroke:`var(${colorVar})`, 'stroke-width':2.25, fill:'none'}));
+  const first = points[0];
+  svg.appendChild(el('circle',{class:'observed-dot', cx:s.x(first.days_ahead), cy:s.y(first.median), r:5}));
+  const peak = peakOf(points);
+  svg.appendChild(el('circle',{class:'peak-dot', fill:`var(${colorVar})`, cx:s.x(peak.days_ahead), cy:s.y(peak.median), r:4.5}));
+  const peakLabel = el('text',{class:'peak-label', x:s.x(peak.days_ahead), y:s.y(peak.median)-12, 'text-anchor':'middle'});
+  peakLabel.textContent = peak.median.toFixed(2)+' ft'; svg.appendChild(peakLabel);
+  drawStormPeaks(svg, s);
+
+  const hitArea = el('rect',{x:M.left,y:M.top,width:s.plotW,height:s.plotH,fill:'transparent'});
+  svg.appendChild(hitArea);
+  attachHover(svg, hitArea, points, document.getElementById(tooltipId), s, ()=>label);
+
+  document.getElementById(legendId).innerHTML = `
+    <div class="item"><span class="swatch" style="background:var(--band-05)"></span>5&ndash;95% likely</div>
+    <div class="item"><span class="swatch" style="background:var(--band-25)"></span>25&ndash;75% likely</div>
+    <div class="item"><span class="line" style="background:var(${colorVar})"></span>${label} median</div>
+  `;
+}
+renderSingleChart('chartNws', 'tooltipNws', 'legendNws', nwsSeries, '--accent-line', 'NWS-based');
+renderSingleChart('chartP2', 'tooltipP2', 'legendP2', p2Series, '--accent-line-alt', 'Personal 2.0');
+
+// ---------------------------------------------------------------------------
+// Compare chart: both series drawn full-length, each clipped to one side of a
+// draggable vertical line - literally swapping which forecast "image" is
+// visible at any given day. Defaults to where NWS's own forecast ends.
+// ---------------------------------------------------------------------------
+(function(){
+  const svg = document.getElementById('chartCompare');
+  const W=920, H=420, M={top:24,right:28,bottom:52,left:46};
+  const s = buildScales([nwsSeries, p2Series], W, H, M);
+  drawAxes(svg, s);
+
+  const clipLeftRect = el('rect',{x:s.M.left,y:0,width:0,height:H});
+  const clipRightRect = el('rect',{x:0,y:0,width:0,height:H});
+  const defs = el('defs',{});
+  const clipLeft = el('clipPath',{id:'clipLeftCmp'}); clipLeft.appendChild(clipLeftRect);
+  const clipRight = el('clipPath',{id:'clipRightCmp'}); clipRight.appendChild(clipRightRect);
+  defs.appendChild(clipLeft); defs.appendChild(clipRight);
+  svg.appendChild(defs);
+
+  const gLeft = el('g',{'clip-path':'url(#clipLeftCmp)'});
+  gLeft.appendChild(el('path',{d:areaForList(nwsSeries,'p05','p95',s), fill:'var(--band-05)'}));
+  gLeft.appendChild(el('path',{d:areaForList(nwsSeries,'p25','p75',s), fill:'var(--band-25)'}));
+  gLeft.appendChild(el('path',{class:'median-nws', d:pathForList(nwsSeries,'median',s)}));
+  svg.appendChild(gLeft);
+
+  const gRight = el('g',{'clip-path':'url(#clipRightCmp)'});
+  gRight.appendChild(el('path',{d:areaForList(p2Series,'p05','p95',s), fill:'var(--band-05)'}));
+  gRight.appendChild(el('path',{d:areaForList(p2Series,'p25','p75',s), fill:'var(--band-25)'}));
+  gRight.appendChild(el('path',{class:'median-p2', d:pathForList(p2Series,'median',s)}));
+  svg.appendChild(gRight);
+
+  svg.appendChild(el('circle',{class:'observed-dot', cx:s.x(observed.days_ahead), cy:s.y(observed.median), r:5}));
+  drawStormPeaks(svg, s);
+
+  // the draggable slider itself
+  const sliderLine = el('line',{class:'slider-line', x1:0,x2:0,y1:s.M.top,y2:s.M.top+s.plotH});
+  svg.appendChild(sliderLine);
+  const gripY = s.M.top + s.plotH/2;
+  const grip = el('circle',{class:'slider-grip', cx:0, cy:gripY, r:13});
+  const gripDot1 = el('circle',{class:'slider-grip-dot', cx:0, cy:gripY, r:1.8});
+  svg.appendChild(grip); svg.appendChild(gripDot1);
+  const sliderHit = el('rect',{class:'slider-hit', x:0, y:s.M.top, width:40, height:s.plotH});
+  svg.appendChild(sliderHit);
+
+  const readoutEl = document.getElementById('compareReadout');
+  let sliderDays = nwsMax;
+  function updateReadout(days){
+    days = Math.max(s.minDays, Math.min(s.maxDays, days));
+    const nwsV = interpAt(nwsSeries, days, 'median');
+    const p2V = interpAt(p2Series, days, 'median');
+    const dayLabel = Math.abs(days)<0.05 ? 'now' : fmtDateWeekday(dateForDaysAhead(days));
+    let txt = `At ${dayLabel}: `;
+    txt += nwsV!==null ? `NWS ${nwsV.toFixed(2)} ft` : `NWS has no forecast here`;
+    txt += '  ·  ';
+    txt += p2V!==null ? `Personal 2.0 ${p2V.toFixed(2)} ft` : `Personal 2.0 has no forecast here`;
+    if(nwsV!==null && p2V!==null) txt += `  ·  Δ ${(p2V-nwsV)>=0?'+':''}${(p2V-nwsV).toFixed(2)} ft`;
+    readoutEl.textContent = txt;
+  }
+  function setSlider(days){
+    days = Math.max(s.minDays, Math.min(s.maxDays, days));
+    sliderDays = days;
+    const px = s.x(days);
+    clipLeftRect.setAttribute('width', Math.max(0, px - s.M.left));
+    clipRightRect.setAttribute('x', px);
+    clipRightRect.setAttribute('width', Math.max(0, (s.M.left+s.plotW) - px));
+    sliderLine.setAttribute('x1', px); sliderLine.setAttribute('x2', px);
+    grip.setAttribute('cx', px); gripDot1.setAttribute('cx', px);
+    sliderHit.setAttribute('x', px-20);
+    updateReadout(days);
+  }
+  setSlider(nwsMax);
+
+  function daysFromClientX(clientX){
+    const rect = svg.getBoundingClientRect();
+    const mx = (clientX-rect.left)*(s.W/rect.width);
+    return s.minDays + ((mx-s.M.left)/s.plotW)*(s.maxDays-s.minDays);
+  }
+  let dragging = false;
+  function onPointerDown(e){
+    dragging = true;
+    sliderHit.setPointerCapture(e.pointerId);
+    setSlider(daysFromClientX(e.clientX));
+    e.preventDefault();
+  }
+  function onPointerMove(e){
+    if(!dragging) return;
+    setSlider(daysFromClientX(e.clientX));
+    e.preventDefault();
+  }
+  function onPointerUp(e){
+    dragging = false;
+    try{ sliderHit.releasePointerCapture(e.pointerId); }catch(err){}
+  }
+  sliderHit.addEventListener('pointerdown', onPointerDown);
+  sliderHit.addEventListener('pointermove', onPointerMove);
+  sliderHit.addEventListener('pointerup', onPointerUp);
+  sliderHit.addEventListener('pointercancel', onPointerUp);
+  grip.addEventListener('pointerdown', e=>{ grip.setPointerCapture(e.pointerId); onPointerDown(e); });
+  grip.addEventListener('pointermove', onPointerMove);
+  grip.addEventListener('pointerup', onPointerUp);
+  grip.addEventListener('pointercancel', onPointerUp);
+
+  // hover preview (mouse only - no separate tooltip needed, the readout line already shows
+  // values; hovering elsewhere just previews what dragging the slider there would show,
+  // reverting to the slider's actual position on mouseleave)
+  const hitArea = el('rect',{x:M.left,y:M.top,width:s.plotW,height:s.plotH,fill:'transparent'});
+  svg.insertBefore(hitArea, sliderLine);
+  hitArea.addEventListener('mousemove', e=>{
+    if(dragging) return;
+    updateReadout(daysFromClientX(e.clientX));
+  });
+  hitArea.addEventListener('mouseleave', ()=>{ if(!dragging) updateReadout(sliderDays); });
+
+  document.getElementById('legendCompare').innerHTML = `
+    <div class="item"><span class="swatch" style="background:var(--band-05)"></span>5&ndash;95% likely</div>
+    <div class="item"><span class="swatch" style="background:var(--band-25)"></span>25&ndash;75% likely</div>
+    <div class="item"><span class="line" style="background:var(--accent-line)"></span>NWS-based median</div>
+    <div class="item"><span class="line" style="background:var(--accent-line-alt)"></span>Personal 2.0 median</div>
+    <div class="item">&#8596; drag the line to compare</div>
+  `;
+})();
+
+// data table (both methods, full ranges)
+const tableRows = [...allPoints.filter(p=>p.source!=='personal2'),
+                    ...p2Series.filter(p=>p.source==='personal2')]
+  .sort((a,b)=>a.days_ahead-b.days_ahead);
+const tbl = document.getElementById('dataTable');
+let thead = '<thead><tr><th>Date</th><th>Days out</th><th>Method</th><th>5%</th><th>25%</th><th>Median</th><th>75%</th><th>95%</th><th>Harney (NAVD88)</th><th>Monroe (NAVD88)</th></tr></thead>';
+let rows = tableRows.map(p=>{
+  const m = p.source==='personal2'?'Personal 2.0':(p.source==='observed'?'observed':'NWS');
+  const f = v => v===undefined?'&ndash;':v.toFixed(2);
+  return `<tr><td>${fmtDate(p.date)}</td><td>${p.days_ahead.toFixed(1)}</td><td>${m}</td>` +
+    `<td>${f(p.p05)}</td><td>${f(p.p25)}</td><td>${f(p.median)}</td><td>${f(p.p75)}</td><td>${f(p.p95)}</td>` +
+    `<td>${p.harney}</td><td>${p.monroe}</td></tr>`;
+}).join('');
+tbl.innerHTML = tbl.querySelector('caption').outerHTML + thead + '<tbody>'+rows+'</tbody>';
+
+document.getElementById('footer').innerHTML =
+  `Independent research tool, not an official NOAA/NWS/SJRWMD product. Bands are this project's own ` +
+  `empirical out-of-sample error (see <code>per_horizon_rmse.py</code>), not NOAA's HEFS ensemble. ` +
+  `Storm-conditions error can run wider for fast-moving systems and for storms with hyper-local rain ` +
+  `concentration (e.g. Milton, 2024) that point rain gauges sample poorly &mdash; see the project notes ` +
+  `for the full caveats.`;
+</script>

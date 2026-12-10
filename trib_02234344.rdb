@@ -1,0 +1,57 @@
+#
+#
+# US Geological Survey
+# retrieved: 2026-11-21 09:10:45 -05:00	(vaas01)
+#
+# The Site File stores location and general information about groundwater,
+# surface water, and meteorological sites
+# for sites in USA.
+#
+# File-format description:  http://help.waterdata.usgs.gov/faq/about-tab-delimited-output
+# Automated-retrieval info: http://waterservices.usgs.gov/rest/Site-Service.html
+#
+# Contact:   gs-w_support_nwisweb@usgs.gov
+#
+# The following selected fields are included in this output:
+#
+#  agency_cd       -- Agency
+#  site_no         -- Site identification number
+#  station_nm      -- Site name
+#  site_tp_cd      -- Site type
+#  dec_lat_va      -- Decimal latitude
+#  dec_long_va     -- Decimal longitude
+#  coord_acy_cd    -- Latitude-longitude accuracy
+#  dec_coord_datum_cd -- Decimal Latitude-longitude datum
+#  alt_va          -- Altitude of Gage/land surface
+#  alt_acy_va      -- Altitude accuracy
+#  alt_datum_cd    -- Altitude datum
+#  huc_cd          -- Hydrologic unit code
+#  data_type_cd    -- Data type
+#  parm_cd         -- Parameter code
+#  stat_cd         -- Statistical code
+#  ts_id           -- Internal timeseries ID
+#  loc_web_ds      -- Additional measurement description
+#  medium_grp_cd   -- Medium group code
+#  parm_grp_cd     -- Parameter group code
+#  srs_id          -- SRS ID
+#  access_cd       -- Access code
+#  begin_date      -- Begin date
+#  end_date        -- End date
+#  count_nu        -- Record count
+#
+agency_cd	site_no	station_nm	site_tp_cd	dec_lat_va	dec_long_va	coord_acy_cd	dec_coord_datum_cd	alt_va	alt_acy_va	alt_datum_cd	huc_cd	data_type_cd	parm_cd	stat_cd	ts_id	loc_web_ds	medium_grp_cd	parm_grp_cd	srs_id	access_cd	begin_date	end_date	count_nu
+5s	15s	50s	7s	16s	16s	1s	10s	8s	3s	10s	16s	2s	5s	5s	5n	30s	3s	3s	5n	4n	20d	20d	5n
+USGS	02234344	HOWELL CREEK AT STATE HWY 434 NEAR OVIEDO, FL	ST	28.68999664	-81.2475656	S	NAD83				03080101	ad			0		wat		0	0	2006	2025	20
+USGS	02234344	HOWELL CREEK AT STATE HWY 434 NEAR OVIEDO, FL	ST	28.68999664	-81.2475656	S	NAD83				03080101	dv	00060	00003	22368		wat		1645423	0	1999-06-21	2026-11-20	10015
+USGS	02234344	HOWELL CREEK AT STATE HWY 434 NEAR OVIEDO, FL	ST	28.68999664	-81.2475656	S	NAD83				03080101	dv	00065	00003	22367		wat		17164583	0	1999-06-22	2026-11-20	9819
+USGS	02234344	HOWELL CREEK AT STATE HWY 434 NEAR OVIEDO, FL	ST	28.68999664	-81.2475656	S	NAD83				03080101	pk			0		wat		0	0	1999-10-16	2024-10-10	26
+USGS	02234344	HOWELL CREEK AT STATE HWY 434 NEAR OVIEDO, FL	ST	28.68999664	-81.2475656	S	NAD83				03080101	qw			0		wat	ALL	0	0	1973-05-22	1979-08-16	45
+USGS	02234344	HOWELL CREEK AT STATE HWY 434 NEAR OVIEDO, FL	ST	28.68999664	-81.2475656	S	NAD83				03080101	qw	00010		0		wat	PHY	1645597	0	1973-05-22	1979-08-16	42
+USGS	02234344	HOWELL CREEK AT STATE HWY 434 NEAR OVIEDO, FL	ST	28.68999664	-81.2475656	S	NAD83				03080101	qw	00020		0		wat	PHY	1645712	0	1974-05-29	1979-08-16	26
+USGS	02234344	HOWELL CREEK AT STATE HWY 434 NEAR OVIEDO, FL	ST	28.68999664	-81.2475656	S	NAD83				03080101	qw	00060		0		wat	PHY	1645423	0	1974-11-11	1975-09-19	7
+USGS	02234344	HOWELL CREEK AT STATE HWY 434 NEAR OVIEDO, FL	ST	28.68999664	-81.2475656	S	NAD83				03080101	qw	00061		0		wat	PHY	1645415	0	1973-05-22	1979-08-16	38
+USGS	02234344	HOWELL CREEK AT STATE HWY 434 NEAR OVIEDO, FL	ST	28.68999664	-81.2475656	S	NAD83				03080101	qw	30208		0		wat	PHY	0	0	1974-11-11	1975-09-19	7
+USGS	02234344	HOWELL CREEK AT STATE HWY 434 NEAR OVIEDO, FL	ST	28.68999664	-81.2475656	S	NAD83				03080101	qw	30209		0		wat	PHY	1645415	0	1973-05-22	1979-08-16	38
+USGS	02234344	HOWELL CREEK AT STATE HWY 434 NEAR OVIEDO, FL	ST	28.68999664	-81.2475656	S	NAD83				03080101	sv			0		wat		0	0	1973-05-22	2026-10-14	256
+USGS	02234344	HOWELL CREEK AT STATE HWY 434 NEAR OVIEDO, FL	ST	28.68999664	-81.2475656	S	NAD83				03080101	uv	00060		30559		wat		1645423	0	1999-06-22	2026-11-21	10014
+USGS	02234344	HOWELL CREEK AT STATE HWY 434 NEAR OVIEDO, FL	ST	28.68999664	-81.2475656	S	NAD83				03080101	uv	00065		30558		wat		17164583	0	2007-10-01	2026-11-21	6991

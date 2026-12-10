@@ -1,0 +1,634 @@
+"""Polls NWS's Harney/Monroe forecast issuance timestamps; if either has advanced past whatever
+was last emailed, regenerates the social share card + dashboard data from a fresh live snapshot
+and emails a full report. Meant to run frequently (e.g. every 30 min) via Windows Task Scheduler -
+cheap no-op (two small JSON fetches) when nothing new has posted, so frequent polling is safe.
+
+The email body is a static, server-rendered reconstruction of the "How High, How Likely" dashboard
+(fan_chart_artifact.html) - NOT the live dashboard's own HTML, because that page's charts/stats
+are built client-side by JavaScript, which essentially no email client executes; sending the raw
+page would show an empty shell. This instead computes the same stats/summaries directly from
+fan_chart_data.json in Python and renders them as plain HTML (no script needed), with the social
+share card image inlined at the very top. The interactive line charts (compare/NWS/P2) are instead
+sent as static PNGs (build_email_charts.py) rather than linked to a live page - there is no
+standing live dashboard; an earlier version of this email linked to one, but it was a Claude
+Artifact that goes stale/disappears, so that link was removed.
+
+Reuses the SAME Gmail SMTP credentials already configured for the existing "Comics" scheduled
+task - read directly from their original location at runtime every run, never copied into this
+repo (that file lives outside this project and is not under version control here).
+"""
+import datetime, json, logging, os, smtplib, subprocess, sys, urllib.error, urllib.parse, urllib.request, uuid
+from email.mime.image import MIMEImage
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+import build_social_graphic_data as bsgd
+
+# Personal/deployment-specific config - never shipped with the repo. Copy
+# personal_email_config.example.py to ../personal_email_config.py (one directory up from this
+# repo's own folder, never inside it) and fill in your own recipients/credentials/paths.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+try:
+    import personal_email_config as _pec
+except ImportError:
+    raise ImportError(
+        "personal_email_config.py not found one directory up from this repo. Copy "
+        "personal_email_config.example.py to ../personal_email_config.py and fill in your own "
+        "recipients/credentials/paths before running this script.")
+NOTIFY_URL = _pec.NOTIFY_URL
+NOTIFY_TOKEN = _pec.NOTIFY_TOKEN
+PROJECT_DIR = _pec.PROJECT_DIR
+EMAIL_CONFIG_PATH = _pec.EMAIL_CONFIG_PATH
+# Personal vs. public: the only difference is whether social_graphic_personal.png (the user's own
+# property thresholds) is included - everything else in the email is identical either way.
+PERSONAL_RECIPIENTS = _pec.PERSONAL_RECIPIENTS
+PUBLIC_RECIPIENTS = _pec.PUBLIC_RECIPIENTS
+
+STATE_PATH = f'{PROJECT_DIR}\\social_card_email_state.json'
+LOG_PATH = f'{PROJECT_DIR}\\social_card_email.log'
+
+# Self-moderation: the task polls every 30 min while NWS is actively forecasting this event, but
+# backs off to once a day once that forecast has fully expired (no forecast point left in the
+# future for either gauge) - no point burning a check every 30 min for a quiet river with nothing
+# new to say. The moment a new issuance appears again (even while dormant - the daily check still
+# runs the same issuedTime comparison), it snaps back to 30 min. See set_task_interval()/main().
+TASK_NAME = 'LakeJesupSocialCard'
+TASK_PATH = '\\Personal\\'
+ACTIVE_INTERVAL_MIN = 30
+DORMANT_INTERVAL_MIN = 24 * 60
+
+logging.basicConfig(filename=LOG_PATH, level=logging.INFO,
+                     format='%(asctime)s %(message)s')
+
+# ---------------------------------------------------------------------------
+# Local-time formatting (same DST-aware convention used throughout this project)
+# ---------------------------------------------------------------------------
+def to_eastern(dt_utc):
+    year = dt_utc.year
+    def nth_sunday(month, n):
+        d = datetime.date(year, month, 1)
+        first_sunday = d + datetime.timedelta(days=(6 - d.weekday()) % 7)
+        return first_sunday + datetime.timedelta(weeks=n - 1)
+    dst_start = nth_sunday(3, 2)
+    dst_end = nth_sunday(11, 1)
+    is_dst = dst_start <= dt_utc.date() < dst_end
+    offset = datetime.timedelta(hours=-4 if is_dst else -5)
+    return dt_utc + offset
+
+def parse_dt(s):
+    return datetime.datetime.fromisoformat(s.replace('Z', '+00:00'))
+
+def _compact_time(dt):
+    h = dt.hour
+    ampm = 'pm' if h >= 12 else 'am'
+    h = h % 12
+    if h == 0: h = 12
+    return f'{h} {ampm}' if dt.minute == 0 else f'{h}:{dt.minute:02d} {ampm}'
+
+def fmt_date_short(iso_utc):
+    """'Nov 23, 10:17 am' - mirrors the dashboard JS's fmtDate(), in Eastern instead of UTC."""
+    dt = to_eastern(parse_dt(iso_utc))
+    return f"{dt.strftime('%b')} {dt.day}, {_compact_time(dt)}"
+
+def fmt_date_weekday(iso_utc):
+    """'Wed (11/26 @ 1 am)' - mirrors the dashboard JS's fmtDateWeekday(), in Eastern not UTC."""
+    dt = to_eastern(parse_dt(iso_utc))
+    return f"{dt.strftime('%a')} ({dt.month}/{dt.day} @ {_compact_time(dt)})"
+
+def ft_in(value_ft, inches_decimals=0):
+    """'8 FT 3 IN' (inches_decimals=0, the default - used bare by the push notification, the only
+    remaining whole-inch caller) or '8 FT 3.14 IN' (inches_decimals=2 - used everywhere in the
+    email body, including the top summary table, per explicit request). Rounds at the inches
+    level using the requested precision BEFORE splitting into feet/inches (not rounding feet and
+    inches independently), so a value that rounds up to a full foot of inches carries correctly
+    either way (e.g. 0.999999 ft -> '1 FT 0 IN', not '0 FT 12 IN')."""
+    total_in = round(value_ft * 12, inches_decimals)
+    f = int(total_in // 12)
+    i = round(total_in - f * 12, inches_decimals)
+    if i >= 12:  # guards float-rounding edge cases the pre-rounded total_in above doesn't catch
+        f += 1
+        i = round(i - 12, inches_decimals)
+    i_str = str(int(round(i))) if inches_decimals == 0 else f'{i:.{inches_decimals}f}'
+    return f'{f} FT {i_str} IN'
+
+def ft_in_decimal(value_ft):
+    """'8 FT 3.14 IN (8.26 ft)' - the email body's display convention for a single height:
+    feet+inches (2 decimal places on the inches, per explicit request) first, decimal feet in
+    parentheses after."""
+    return f'{ft_in(value_ft, 2)} ({value_ft:.2f} ft)'
+
+def ft_in_range(lo_ft, hi_ft):
+    """Same convention as ft_in_decimal() but for a lo-hi band (the forecast table's 5-95% column):
+    '7 FT 10.20 IN–8 FT 1.44 IN (7.85–8.12 ft)'."""
+    return f'{ft_in(lo_ft, 2)}–{ft_in(hi_ft, 2)} ({lo_ft:.2f}–{hi_ft:.2f} ft)'
+
+# ---------------------------------------------------------------------------
+# Report body - computed the same way the dashboard's own JS does, in Python, so it renders
+# without needing JavaScript (which essentially no email client runs)
+# ---------------------------------------------------------------------------
+def peak_of(points):
+    return max(points, key=lambda p: p['median'])
+
+# Same threshold build_social_graphic_image.py's hero-stat fix established (~1/4 in - "not a real
+# rise", not floating-point noise) - duplicated here rather than imported, since that module does
+# real image-drawing work at import time and this script doesn't otherwise depend on it. A peak
+# counts as practically "past" either because its own point is literally tagged 'observed', or
+# because the rise above the current baseline is below this threshold (a technically-still-ahead
+# wobble about to be swamped by a much larger ongoing decline isn't a real "projected peak" to
+# headline). ONLY THE WORDING should change on that basis, never the displayed value/date - a REAL
+# regression was caught live trying it the other way: swapping the displayed number down to the
+# current baseline understated the true historical peak whenever an EARLIER observed point (the
+# lake already cresting a bit before "now") sat higher than both current and the trivial future
+# wobble, directly contradicting peak_of()'s whole purpose (never report less than what's already
+# been measured). Always return the real peak unchanged; only `is_past` should drive label choice.
+RISE_EPSILON_FT = 0.02
+
+def effective_peak(peak, baseline):
+    is_past = peak['source'] == 'observed' or (peak['median'] - baseline['median']) <= RISE_EPSILON_FT
+    return peak, is_past
+
+def build_report_html(data, include_personal=True, nonce=''):
+    # "_personal" chart variants (storm peaks + property thresholds) for the personal email;
+    # plain public variants (storm peaks only) otherwise - see chart_markers.py / build_email_
+    # charts.py. The social card itself works the other way around: the personal CARD goes near
+    # the top of the personal email (replacing the public one there), and the public card instead
+    # moves to the very end (so a personal-email reader can still forward just that one, safely) -
+    # the public email is unaffected either way, public card stays at the top, nothing at the end.
+    # Both top-of-email cards now always show Personal 2.0's forecast (build_social_graphic_data.py
+    # defaults to it per explicit user decision); the NWS-forced versions of both card variants are
+    # added at the very end of EVERY email (public and personal alike) for reference - see
+    # end_card_html below.
+    #
+    # `nonce`: appended to every cid: reference (and the matching Content-ID in send_email's
+    # attachments) so two emails built moments apart - e.g. the personal and public variants of the
+    # same cycle, or two validation sends - never reuse the exact same Content-ID string. Content-
+    # IDs are only required to be unique WITHIN one message by spec, but some mail clients cache/
+    # dedupe inline images across a thread by raw Content-ID value, which can make a later message
+    # reusing an earlier one's cid fail to render - found when a same-recipient public+personal
+    # validation pair, sent seconds apart, showed broken images in the second (personal) send.
+    suffix = '_personal' if include_personal else ''
+    def cid(name):
+        return f'cid:{name}{nonce}'
+    top_card_html = (
+        f'<img src="{cid("social_card_personal")}" alt="Lake Jesup forecast share card with property thresholds" '
+        'style="width:100%;max-width:460px;display:block;margin:0 auto 24px;border:1px solid #d8e0ea;">'
+        if include_personal else
+        f'<img src="{cid("social_card")}" alt="Lake Jesup forecast share card" '
+        'style="width:100%;max-width:460px;display:block;margin:0 auto 24px;border:1px solid #d8e0ea;">'
+    )
+    end_card_html = ''
+    if include_personal:
+        end_card_html = f"""
+  <hr style="border:none;border-top:1px solid #d8e0ea;margin:28px 0 16px;">
+  <p style="font-size:11px;color:#8793a6;text-align:center;margin:0 0 6px;">Public share card (no property data) - safe to forward:</p>
+  <img src="{cid("social_card")}" alt="Lake Jesup forecast share card (public)" style="width:100%;max-width:460px;display:block;margin:0 auto;border:1px solid #d8e0ea;">
+"""
+
+    # NWS-forced versions of the card(s) - per explicit user decision, the cards above now always
+    # show Personal 2.0's own forecast (this project's own model - see AGENTS.md for why it wins
+    # historically), so NWS's own guidance is kept visible here at the very end instead of being
+    # dropped entirely. Rendered by build_social_graphic_image.py's own 'nws'-forced run (see
+    # build_everything.py) into separate files/cids, never mixed with the Personal 2.0 ones above.
+    end_card_html += f"""
+  <hr style="border:none;border-top:1px solid #d8e0ea;margin:28px 0 16px;">
+  <p style="font-size:11px;color:#8793a6;text-align:center;margin:0 0 6px;">For comparison - the same card using NWS's own guidance instead of Personal 2.0:</p>
+  <img src="{cid("social_card_nws")}" alt="Lake Jesup forecast share card (NWS model)" style="width:100%;max-width:460px;display:block;margin:0 auto;border:1px solid #d8e0ea;">
+"""
+    if include_personal:
+        end_card_html += f"""
+  <p style="font-size:11px;color:#8793a6;text-align:center;margin:16px 0 6px;">Same NWS-based card, with property thresholds:</p>
+  <img src="{cid("social_card_personal_nws")}" alt="Lake Jesup forecast share card (NWS model, with property thresholds)" style="width:100%;max-width:460px;display:block;margin:0 auto;border:1px solid #d8e0ea;">
+"""
+
+    # Unified data source (previously email-only used fan_chart_data.json's thin single-anchor-
+    # point view, while the social card separately fetched a richer real trailing history via
+    # data_store.jesup_with_fallback() - a real, caught-live inconsistency where the card could
+    # find an earlier/higher true historical peak the email had no way to see). Now both go
+    # through the exact same augmented_points() - see its own docstring in build_social_graphic_
+    # data.py. The richer list has MULTIPLE 'observed' points (real trailing history, oldest
+    # first) - "now" is the LATEST one by days_ahead, not just the first match, same convention
+    # build_social_graphic_image.py's own `obs_pts[-1]` already uses.
+    nws_forecast_pts = bsgd.forecast_points_for(data, 'nws')
+    all_points = bsgd.augmented_points(data, nws_forecast_pts)
+    observed = max((p for p in all_points if p['source'] == 'observed'), key=lambda p: p['days_ahead'])
+    nws_series = [p for p in all_points if p['source'] in ('observed', 'nws')]
+    p2_series = data['points_p2_full']
+    p2_anchor_lag_days = -p2_series[0]['days_ahead']
+    # bsgd.true_recent_peak(), NOT peak_of(nws_series) - nws_series's own 'observed' points only
+    # cover augmented_points()'s short ~1.5-day trailing window (enough for the chart's recent-
+    # trend line, not enough to reliably find "the peak so far" - this basin's floods resolve over
+    # days). true_recent_peak() searches a real 14-day window instead; see its own docstring in
+    # build_social_graphic_data.py for the live incident (a lesser 9.165ft local max reported as
+    # "the peak" while the true 9.231ft high sat 3+ days outside the short window). p2_series has
+    # no equivalent issue - it carries only ONE anchor point (p2_series[0]), not a multi-point
+    # trailing history, so peak_of() over its own forecast points is already correct.
+    nws_peak, nws_peak_past = effective_peak(bsgd.true_recent_peak(data, nws_forecast_pts), observed)
+    p2_peak, p2_peak_past = effective_peak(peak_of(p2_series), p2_series[0])
+
+    # Lakes listed in river flow order (upstream to downstream): Harney, then Jesup (whose outlet
+    # joins the St. Johns between Harney and Monroe, near Sanford), then Monroe - not the order
+    # they were fetched/computed in. The single "highest projected crest" cell is split into one
+    # row per model (NWS, Personal 2.0) instead of collapsing to whichever is higher, since which
+    # one is higher is itself useful information, not just noise to be hidden.
+    stats = [
+        ('Harney now', ft_in(data['last_harney'], 2), 'USGS 02234000 · NAVD88'),
+        ('Jesup now', ft_in(observed['median'], 2),
+         _fmt_last_jesup_time(data['last_jesup_time']) +
+         (' · estimated (gauge offline, Harney+Monroe formula)' if data.get('jesup_is_estimated') else '')),
+        ('Monroe now', ft_in(data['last_monroe'], 2), 'USGS 02234500 · NAVD88'),
+        # No "observed"/"crested"/"projected" verb in the subtext itself - the label alone
+        # ("so far (receding)" vs "projected crest") carries that claim. Needed because nws_peak_
+        # past/p2_peak_past can be true via the negligible-rise branch, where the peak's own point
+        # can still be a few hours in the FUTURE (a trivial about-to-happen wobble, not something
+        # already measured) - "Observed/Crested around <a time that hasn't happened yet>" is
+        # self-contradictory; a bare date is accurate regardless of which branch made it "past".
+        ('NWS peak so far (receding)' if nws_peak_past else 'NWS projected crest',
+         ft_in(nws_peak['median'], 2), fmt_date_weekday(nws_peak['date'])),
+        ('Personal 2.0 peak so far (receding)' if p2_peak_past else 'Personal 2.0 projected crest',
+         ft_in(p2_peak['median'], 2), fmt_date_weekday(p2_peak['date'])),
+    ]
+    stats_html = ''.join(
+        f'<td style="padding:10px 16px;border:1px solid #d8e0ea;vertical-align:top;">'
+        f'<div style="font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#8793a6;">{label}</div>'
+        f'<div style="font-family:Georgia,serif;font-size:20px;font-weight:600;color:#131d2e;">{value}</div>'
+        f'<div style="font-size:12px;color:#4c5a70;">{sub}</div></td>'
+        for label, value, sub in stats
+    )
+
+    # Same no-tense-claiming-verb reasoning as the stats table above - "peak of X around <date>"
+    # names the peak without asserting it's already been measured, which may not be true yet in
+    # the negligible-rise branch.
+    if nws_peak_past:
+        nws_summary = (f"NOAA/NWS's own hydrologic model shows Lake Jesup is now receding from a peak of "
+                       f"{ft_in_decimal(nws_peak['median'])} around {fmt_date_weekday(nws_peak['date'])}, "
+                       f"within the window it currently covers.")
+    else:
+        nws_summary = (f"NOAA/NWS's own hydrologic model projects a peak of {ft_in_decimal(nws_peak['median'])} around "
+                       f"{fmt_date_weekday(nws_peak['date'])}, within the window it currently covers.")
+    p2_peak_clause = (f"is now receding from a peak of {ft_in_decimal(p2_peak['median'])} around "
+                      f"{fmt_date_weekday(p2_peak['date'])}"
+                      if p2_peak_past else
+                      f"projects a peak of {ft_in_decimal(p2_peak['median'])} around {fmt_date_weekday(p2_peak['date'])}")
+    p2_summary = (f"Personal 2.0, this project's independent model (no NWS input), {p2_peak_clause} \u2014 real but modest "
+                  f"skill, a cross-check rather than a replacement for NWS, and the one that completes the "
+                  f"picture past where NWS's own guidance ends. Its own starting point sits about "
+                  f"{p2_anchor_lag_days:.2f} days behind the live reading above (USGS's instantaneous feed needs "
+                  f"a short window to finalize).")
+
+    rows = []
+    for p in all_points:
+        dt = to_eastern(parse_dt(p['date']))
+        when = f"{dt.strftime('%a')} {dt.month}/{dt.day} {_compact_time(dt)}"
+        band = ft_in_range(p['p05'], p['p95']) if 'p05' in p else '\u2014'
+        rows.append(
+            f'<tr><td style="padding:4px 10px;border-bottom:1px solid #e3e8ef;">{when}</td>'
+            f'<td style="padding:4px 10px;border-bottom:1px solid #e3e8ef;">{p["source"]}</td>'
+            f'<td style="padding:4px 10px;border-bottom:1px solid #e3e8ef;text-align:right;">{ft_in_decimal(p["median"])}</td>'
+            f'<td style="padding:4px 10px;border-bottom:1px solid #e3e8ef;text-align:right;">{band}</td></tr>'
+        )
+    table_html = (
+        '<table style="border-collapse:collapse;font-size:12.5px;width:100%;">'
+        '<tr>'
+        '<th style="text-align:left;padding:4px 10px;color:#8793a6;font-size:11px;text-transform:uppercase;">When (Eastern)</th>'
+        '<th style="text-align:left;padding:4px 10px;color:#8793a6;font-size:11px;text-transform:uppercase;">Source</th>'
+        '<th style="text-align:right;padding:4px 10px;color:#8793a6;font-size:11px;text-transform:uppercase;">Median</th>'
+        '<th style="text-align:right;padding:4px 10px;color:#8793a6;font-size:11px;text-transform:uppercase;">5\u201395% band</th>'
+        '</tr>' + ''.join(rows) + '</table>'
+    )
+
+    hefs_note = ''
+    if data.get('nws_hefs_fallback_note'):
+        hefs_note = (f'<p style="font-size:12px;color:#8793a6;">Note: some NWS forecast points fell back to a '
+                     f'model-based uncertainty estimate ({data["nws_hefs_fallback_note"]}).</p>')
+
+    # Previous-forecast-vs-actual-vs-new-forecast charts (build_correction_charts.py) - only on
+    # the SECOND email onward (the first one has no "previous forecast" yet to compare against),
+    # and only embedded here if that step actually produced both files this run.
+    correction_section = ''
+    if os.path.exists(f'{PROJECT_DIR}\\harney_correction.png') and os.path.exists(f'{PROJECT_DIR}\\monroe_correction.png'):
+        correction_section += f"""
+  <h2 style="font-size:16px;margin:24px 0 4px;">How NWS corrected itself this cycle</h2>
+  <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;margin:0 0 8px;">Lake Harney and Lake Monroe are NWS's own raw gauge forecasts, straight from NOAA - before any translation or bias correction this project applies. Comparing the previous cycle's forecast against what actually happened, and against the brand-new forecast, shows where NWS was right or wrong last cycle and how much (or little) it adjusted in response.</p>
+  <img src="{cid('chart_harney_correction')}" alt="Harney: previous forecast vs actual vs new forecast" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
+  <img src="{cid('chart_monroe_correction')}" alt="Monroe: previous forecast vs actual vs new forecast" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
+"""
+    # Personal 2.0's own previous-vs-actual-vs-new chart (build_correction_charts.py) - unlike the
+    # Harney/Monroe charts above, there's no property data in a Jesup-level forecast-vs-actual
+    # comparison, so this always goes in BOTH email variants, not gated by include_personal.
+    if os.path.exists(f'{PROJECT_DIR}\\personal2_correction.png'):
+        correction_section += f"""
+  <h2 style="font-size:16px;margin:24px 0 4px;">How Personal 2.0 fared against reality this cycle</h2>
+  <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;margin:0 0 8px;">Personal 2.0's own Jesup-level forecast from last cycle, real Jesup levels since then, and the brand-new forecast - the same before/after comparison as the Harney/Monroe charts above, but for this project's own independent model rather than NWS's raw gauge forecasts.</p>
+  <img src="{cid('chart_personal2_correction')}" alt="Personal 2.0: previous forecast vs actual vs new forecast" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
+"""
+
+    # Rate-of-change charts + past-7-days plain height charts (build_trend_charts.py) - none of
+    # these carry property-specific data, so (like the Personal 2.0 correction chart) they appear
+    # in BOTH email variants, not gated by include_personal. Each image is individually gated on
+    # existing, same pattern as the correction charts above. Rate-of-change comes FIRST (per
+    # explicit user request) - it's the more immediately actionable "what's it doing right now"
+    # read, with the plain height charts below as supporting context.
+    trend_section = ''
+    rate_imgs = [(lk, f'{lk}_rate.png') for lk in ('harney', 'jesup', 'monroe')] + [('combined', 'rate_combined.png')]
+    if any(os.path.exists(f'{PROJECT_DIR}\\{fn}') for _, fn in rate_imgs):
+        trend_section += ('\n  <h2 style="font-size:16px;margin:24px 0 4px;">Rate of change (smoothed)</h2>\n'
+                           '  <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;margin:0 0 8px;">Each line averages at least 3 consecutive raw readings to cut through normal sensor noise, without resampling into a coarser time window - every point stays at the source\'s own native resolution. Lake Jesup\'s own chart also marks the initial rate of rise reached at the start of each named historical storm already tracked on this project\'s dashboard.</p>\n')
+        for lk, fn in rate_imgs:
+            if os.path.exists(f'{PROJECT_DIR}\\{fn}'):
+                alt = 'All three lakes' if lk == 'combined' else lk.capitalize()
+                trend_section += (f'  <img src="{cid(f"chart_{lk}_rate")}" alt="{alt} rate of change" '
+                                   f'style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">\n')
+
+    height_imgs = [(lk, f'{lk}_height_7d.png') for lk in ('harney', 'jesup', 'monroe')]  # river-flow order
+    if any(os.path.exists(f'{PROJECT_DIR}\\{fn}') for _, fn in height_imgs):
+        trend_section += '\n  <h2 style="font-size:16px;margin:24px 0 4px;">Lake levels, past 7 days</h2>\n'
+        for lk, fn in height_imgs:
+            if os.path.exists(f'{PROJECT_DIR}\\{fn}'):
+                trend_section += (f'  <img src="{cid(f"chart_{lk}_height_7d")}" alt="{lk.capitalize()} level, past 7 days" '
+                                   f'style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">\n')
+
+    predictor_section = ''
+    if os.path.exists(f'{PROJECT_DIR}\\jeffrey_predictor.png'):
+        predictor_section = f"""
+  <h2 style="font-size:16px;margin:24px 0 4px;">Jeffrey Blair Abbott Predictor</h2>
+  <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;margin:0 0 8px;">Jesup's current rate of rise has matched the initial rise of a named historical storm in the last 30 days. This finds the closest historical analog (by level, rate of rise, and trailing rainfall), height-shifts it to line up with today's real level, and projects the next 7 days as that analog adjusted for the difference between the rain it actually saw and the rain forecast now - arrows show where and how much that rain difference is pulling the projection away from (or back toward) the historical line. A rough analog tool, not a model - a genuine cross-check worth a skeptical read, not a replacement for the forecasts above.</p>
+  <img src="{cid('chart_jeffrey_predictor')}" alt="Jeffrey Blair Abbott Predictor" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
+"""
+
+    byline = (f"Generated <b>{fmt_date_short(data['generated_at'])}</b> from live USGS/NOAA/SJRWMD data &middot; "
+              f"NWS guidance issued {fmt_date_short(data['nws_issued_harney'])} &middot; all elevations <b>NAVD88</b> "
+              f"&middot; all times Eastern")
+
+    update_times = (f"NWS guidance issued <b>{fmt_date_short(data['nws_issued_harney'])}</b> &middot; "
+                     f"report generated <b>{fmt_date_short(data['generated_at'])}</b> &middot; Eastern time")
+    return f"""
+<div style="max-width:760px;font-family:system-ui,-apple-system,sans-serif;color:#131d2e;">
+  <p style="font-size:13px;color:#4c5a70;text-align:center;margin:0 0 10px;">{update_times}</p>
+  {top_card_html}
+
+  <p style="font-family:ui-monospace,monospace;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#8793a6;margin:0 0 4px;">Lake Jesup &middot; St. Johns River Basin</p>
+  <h1 style="font-family:Georgia,serif;font-size:28px;margin:0 0 6px;">How High, How Likely</h1>
+  <p style="font-size:13px;color:#4c5a70;margin:0 0 20px;">{byline}</p>
+
+  <table style="border-collapse:collapse;width:100%;margin-bottom:20px;"><tr>{stats_html}</tr></table>
+
+  <img src="{cid(f'chart_compare{suffix}')}" alt="Compare the two forecasts" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:20px;">
+
+  <h2 style="font-size:16px;margin:20px 0 4px;">NWS-based forecast</h2>
+  <img src="{cid(f'chart_nws{suffix}')}" alt="NWS-based forecast chart" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
+  <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;">{nws_summary}</p>
+
+  <h2 style="font-size:16px;margin:20px 0 4px;">Personal 2.0</h2>
+  <img src="{cid(f'chart_p2{suffix}')}" alt="Personal 2.0 forecast chart" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
+  <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;">{p2_summary}</p>
+  {hefs_note}
+  {correction_section}
+  {trend_section}
+  {predictor_section}
+
+  <div style="margin:20px 0;padding:14px 16px;background:#f6f8fb;border:1px solid #d8e0ea;border-radius:10px;">
+    <h3 style="font-size:14px;margin:0 0 6px;">Why two separate forecasts</h3>
+    <p style="font-size:12.5px;color:#4c5a70;line-height:1.5;margin:0 0 8px;">Lake Jesup has no NWS forecast point of its own, so the NWS-based forecast is NOAA/NWS's own deterministic forecast for Lake Harney and Lake Monroe, translated to Jesup &mdash; the most authoritative near-term guidance available, issued roughly every 6-12 hours, for about 5 days out.</p>
+    <p style="font-size:12.5px;color:#4c5a70;line-height:1.5;margin:0;">Personal 2.0 is this project's own, entirely independent 6-hourly model (rainfall + staged Wekiva River + chain-propagated ocean surge), extending to 8 days since NWS's own river forecast doesn't reach that far. Where the two disagree, that's real information, not a rendering issue &mdash; NWS's fuller hydrologic model is the one to trust more for the near term.</p>
+  </div>
+  <div style="margin:20px 0;padding:14px 16px;background:#f6f8fb;border:1px solid #d8e0ea;border-radius:10px;">
+    <h3 style="font-size:14px;margin:0 0 6px;">Where the bands come from</h3>
+    <p style="font-size:12.5px;color:#4c5a70;line-height:1.5;margin:0;">The NWS chart's band uses NOAA's own real HEFS ensemble uncertainty where available (falling back to this project's own out-of-sample error curve only when the HEFS chart can't be parsed for a given point). The Personal 2.0 chart's band is this project's own out-of-sample error at that much lead time, measured against 2022 held out from training.</p>
+  </div>
+
+  <h2 style="font-size:16px;margin:24px 0 8px;">All forecast points (combined)</h2>
+  {table_html}
+
+  {end_card_html}
+</div>
+"""
+
+def _fmt_last_jesup_time(raw):
+    """last_jesup_time is already a local (Eastern) timestamp string with its own offset, e.g.
+    '2026-11-23 07:00:00-05:00' - from SJRWMD directly, not UTC, so no conversion needed here,
+    just reformatting to match this email's compact style."""
+    dt = datetime.datetime.fromisoformat(raw)
+    return f"{dt.strftime('%b')} {dt.day}, {_compact_time(dt)}"
+
+# ---------------------------------------------------------------------------
+def _retry(fn, attempts=3, delay=1.0):
+    """Same retry-with-backoff convention used throughout this project's live scripts."""
+    last_exc = None
+    for i in range(attempts):
+        try:
+            return fn()
+        except (urllib.error.URLError, OSError, TimeoutError) as e:
+            last_exc = e
+            if i < attempts - 1:
+                import time
+                time.sleep(delay * (i + 1))
+    raise last_exc
+
+def fetch_forecast_summary(lid):
+    """Returns (issuedTime, latest validTime as a datetime) - the second is what lets main() tell
+    a genuinely EXPIRED forecast (every point now in the past) apart from one that's merely
+    unchanged since last check."""
+    url = f'https://api.water.noaa.gov/nwps/v1/gauges/{lid}/stageflow/forecast'
+    data = json.loads(_retry(lambda: urllib.request.urlopen(url, timeout=20).read()))
+    valid_times = [parse_dt(p['validTime']) for p in data['data']]
+    latest_valid = max(valid_times) if valid_times else None
+    return data['issuedTime'], latest_valid
+
+def set_task_interval(minutes):
+    """Reprograms the LIVE Windows Scheduled Task's own repetition interval - only touches the
+    Trigger (Actions/Settings/Principal are untouched by Set-ScheduledTask -Trigger). Logs and
+    returns False rather than raising on failure - a failed reschedule should never crash the
+    rest of this run (the email/push for a genuinely new forecast still matters even if the
+    schedule itself couldn't be changed this time)."""
+    ps = (
+        f"$t = New-ScheduledTaskTrigger -Once -At (Get-Date) "
+        f"-RepetitionInterval (New-TimeSpan -Minutes {minutes}) -RepetitionDuration (New-TimeSpan -Days 3650); "
+        f"Set-ScheduledTask -TaskName '{TASK_NAME}' -TaskPath '{TASK_PATH}' -Trigger $t | Out-Null"
+    )
+    result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', ps],
+                             capture_output=True, text=True)
+    if result.returncode != 0:
+        logging.error(f'failed to change scheduled task interval to {minutes}m: {result.stderr[-500:]}')
+        return False
+    return True
+
+def load_state():
+    try:
+        return json.load(open(STATE_PATH))
+    except FileNotFoundError:
+        return {}
+
+def save_state(state):
+    json.dump(state, open(STATE_PATH, 'w'), indent=1)
+
+def send_email(data, recipients, include_personal=True):
+    """recipients: the actual envelope/To: list for this send. include_personal: whether to embed
+    social_graphic_personal.png (the variant with the user's own property thresholds) - the ONLY
+    difference between the "personal" and "public" email otherwise; everything else (charts,
+    stats, methodology) is identical either way."""
+    config = json.load(open(EMAIL_CONFIG_PATH))
+    subject = f"Lake Jesup Forecast Update \u2014 {fmt_date_weekday(data['nws_issued_harney'])}"
+
+    # Unique per actual send, not just per variant - see build_report_html's nonce docstring note.
+    # Without this, the personal and public emails (or two validation sends moments apart) reuse
+    # identical Content-ID strings for several shared images (social_card, both correction charts),
+    # which some mail clients cache/dedupe across messages by raw Content-ID - found breaking inline
+    # rendering in a same-recipient public+personal validation pair sent seconds apart.
+    nonce = f'_{uuid.uuid4().hex[:8]}'
+
+    outer = MIMEMultipart('related')
+    outer['Subject'] = subject
+    outer['From'] = config.get('from') or config['gmailUser']
+    outer['To'] = ', '.join(recipients)
+
+    alt = MIMEMultipart('alternative')
+    alt.attach(MIMEText(
+        f"Lake Jesup forecast update - issued {fmt_date_short(data['nws_issued_harney'])} Eastern.\n"
+        f"Open in an HTML-capable mail client to see the full report.\n"
+    ))
+    alt.attach(MIMEText(build_report_html(data, include_personal, nonce), 'html'))
+    outer.attach(alt)
+
+    # The public social card is attached either way - it's used at the TOP of the public email,
+    # or at the very END of the personal one (see build_report_html's end_card_html). Chart
+    # variants (storm peaks only vs. storm peaks + property thresholds) follow include_personal;
+    # social_card_personal is attached only for the personal send, since nothing public-facing
+    # ever references it. social_card_nws is attached for every send (both email variants show the
+    # NWS-forced card at the end); social_card_personal_nws only alongside the personal variant.
+    suffix = '_personal' if include_personal else ''
+    images = [
+        ('social_card', 'social_graphic.png'),
+        ('social_card_nws', 'social_graphic_nws.png'),
+        (f'chart_compare{suffix}', f'chart_compare{suffix}.png'),
+        (f'chart_nws{suffix}', f'chart_nws{suffix}.png'),
+        (f'chart_p2{suffix}', f'chart_p2{suffix}.png'),
+        ('chart_harney_correction', 'harney_correction.png'),
+        ('chart_monroe_correction', 'monroe_correction.png'),
+        ('chart_personal2_correction', 'personal2_correction.png'),
+        ('chart_harney_height_7d', 'harney_height_7d.png'),
+        ('chart_jesup_height_7d', 'jesup_height_7d.png'),
+        ('chart_monroe_height_7d', 'monroe_height_7d.png'),
+        ('chart_harney_rate', 'harney_rate.png'),
+        ('chart_jesup_rate', 'jesup_rate.png'),
+        ('chart_monroe_rate', 'monroe_rate.png'),
+        ('chart_combined_rate', 'rate_combined.png'),
+        ('chart_jeffrey_predictor', 'jeffrey_predictor.png'),
+    ]
+    if include_personal:
+        images.insert(1, ('social_card_personal', 'social_graphic_personal.png'))
+        images.insert(3, ('social_card_personal_nws', 'social_graphic_personal_nws.png'))
+    for cid, filename in images:
+        path = f'{PROJECT_DIR}\\{filename}'
+        if not os.path.exists(path):
+            continue  # the correction charts don't exist until the SECOND cycle onward
+        with open(path, 'rb') as f:
+            img = MIMEImage(f.read(), name=filename)
+        img.add_header('Content-ID', f'<{cid}{nonce}>')
+        img.add_header('Content-Disposition', 'inline', filename=filename)
+        outer.attach(img)
+
+    with smtplib.SMTP('smtp.gmail.com', 587, timeout=30) as server:
+        server.starttls()
+        server.login(config['gmailUser'], config['gmailAppPassword'].replace(' ', ''))
+        server.sendmail(outer['From'], recipients, outer.as_string())
+
+def send_push_notification(data, image_url=None):
+    """image_url: an HTTPS URL the Notify service can fetch itself - its imageUrl parameter is
+    not a file upload, so this is None until/unless the social card has a real public URL (no git
+    remote is configured for this repo, and the published dashboard artifact is private by
+    default) - see AGENTS.md for the open question."""
+    # Same unified augmented_points() source as build_report_html() - see that function's own
+    # comment for the real card-vs-email inconsistency this fixes.
+    nws_forecast_pts = bsgd.forecast_points_for(data, 'nws')
+    all_points = bsgd.augmented_points(data, nws_forecast_pts)
+    nws_series = [p for p in all_points if p['source'] in ('observed', 'nws')]
+    p2_series = data['points_p2_full']
+    # NWS is the one to report here, not whichever of NWS/Personal 2.0 happens to peak higher -
+    # that picked Personal 2.0's own, later, higher peak more often than not, which read as
+    # "wrong" next to NWS's own more-authoritative near-term guidance. (Independent of which
+    # model the email's own social card images show - see build_report_html's own comments.)
+    # Personal 2.0 only as a fallback if NWS genuinely has no forecast points at all.
+    # Same past-vs-future distinction (PLUS the negligible-rise check) as build_report_html()'s
+    # stats table/summaries - see effective_peak()'s own comment for the real incident this
+    # guards against (a technically-still-ahead "peak" that was actually a trivial wobble about
+    # to be swamped by a much larger ongoing decline).
+    if nws_forecast_pts:
+        baseline = max((p for p in nws_series if p['source'] == 'observed'), key=lambda p: p['days_ahead'])
+        # true_recent_peak(), not peak_of(nws_series) - same short-trailing-window gap as
+        # build_report_html() above; see that call's own comment for the real incident.
+        overall_peak, overall_peak_past = effective_peak(bsgd.true_recent_peak(data, nws_forecast_pts), baseline)
+    else:
+        overall_peak, overall_peak_past = effective_peak(peak_of(p2_series), p2_series[0])
+
+    if overall_peak_past:
+        # No "observed" claim here either - see the comment above effective_peak()'s definition.
+        body = (f"Receding from peak {ft_in(overall_peak['median'])} around "
+                f"{fmt_date_weekday(overall_peak['date'])} · issued {fmt_date_short(data['nws_issued_harney'])}")
+    else:
+        body = (f"Peak {ft_in(overall_peak['median'])} around {fmt_date_weekday(overall_peak['date'])} "
+                f"· issued {fmt_date_short(data['nws_issued_harney'])}")
+    params = {'token': NOTIFY_TOKEN, 'title': 'Lake Jesup Forecast Update', 'body': body,
+              'groupType': 'lake-jesup'}
+    if image_url:
+        params['imageUrl'] = image_url
+    url = f'{NOTIFY_URL}?{urllib.parse.urlencode(params)}'
+    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+    resp = json.loads(urllib.request.urlopen(req, timeout=20).read())
+    logging.info(f'push notification sent: successCount={resp.get("successCount")} '
+                 f'failureCount={resp.get("failureCount")}')
+
+def main():
+    harney_issued, harney_latest_valid = fetch_forecast_summary('GENF1')
+    monroe_issued, monroe_latest_valid = fetch_forecast_summary('SNFF1')
+    now = datetime.datetime.now(datetime.timezone.utc)
+    state = load_state()
+    mode = state.get('task_mode', 'active')  # matches this task's real current interval if unset
+
+    is_new = (state.get('harney_issued') != harney_issued or state.get('monroe_issued') != monroe_issued)
+
+    if not is_new:
+        logging.info('no new forecast issuance - nothing to do')
+        latest_valid = max(v for v in (harney_latest_valid, monroe_latest_valid) if v is not None)
+        if latest_valid < now and mode == 'active':
+            if set_task_interval(DORMANT_INTERVAL_MIN):
+                state['task_mode'] = 'dormant'
+                save_state(state)
+                logging.info(f'NWS forecast has fully expired (last validTime {latest_valid.isoformat()}) '
+                             f'- switched scheduled task to once-daily checks')
+        return
+
+    logging.info(f'new forecast detected (harney={harney_issued}, monroe={monroe_issued}) - regenerating card')
+    for step in ('build_fan_chart_data.py', 'build_correction_charts.py', 'build_trend_charts.py',
+                 'build_jeffrey_predictor.py', 'build_social_graphic_data.py',
+                 'build_social_graphic_image.py', 'build_email_charts.py'):
+        result = subprocess.run([sys.executable, step], cwd=PROJECT_DIR,
+                                 capture_output=True, text=True)
+        if result.returncode != 0:
+            logging.error(f'{step} failed (exit {result.returncode}): {result.stderr[-2000:]}')
+            return  # don't email stale/partial data, and don't update state - retry next poll
+
+    data = json.load(open(f'{PROJECT_DIR}\\fan_chart_data.json'))
+    send_email(data, PERSONAL_RECIPIENTS, include_personal=True)
+    logging.info(f'emailed personal report to {len(PERSONAL_RECIPIENTS)} recipient(s)')
+    if PUBLIC_RECIPIENTS:
+        send_email(data, PUBLIC_RECIPIENTS, include_personal=False)
+        logging.info(f'emailed public report to {len(PUBLIC_RECIPIENTS)} recipient(s)')
+    try:
+        send_push_notification(data)  # image_url=None for now - see send_push_notification's docstring
+    except Exception:
+        logging.exception('push notification failed (email already sent OK)')
+
+    if mode != 'active':
+        if set_task_interval(ACTIVE_INTERVAL_MIN):
+            state['task_mode'] = 'active'
+            logging.info('NWS issued a new forecast while dormant - switched scheduled task back to 30-minute checks')
+
+    state['harney_issued'] = harney_issued
+    state['monroe_issued'] = monroe_issued
+    save_state(state)
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception:
+        logging.exception('email_social_card.py failed')
+        raise
