@@ -164,6 +164,36 @@ footer{margin-top:2.5rem; font-size:0.78rem; color:var(--ink-muted); line-height
     </div>
   </div>
 
+  <div class="chart-grid">
+    <div class="chart-card">
+      <h2>NWS forecast history vs. reality</h2>
+      <p class="chart-sub">Every NWS-based forecast issued since this event began, overlaid on the
+        real Jesup trajectory so far &mdash; lighter shades are earlier issuances, darker are more
+        recent. Only present while a flood event is active.</p>
+      <img src="storm_overlay_nws.png" alt="NWS forecast history vs. reality" loading="lazy"
+           style="width:100%;display:block;border:1px solid var(--border);border-radius:10px;"
+           onerror="this.closest('.chart-card').style.display='none'">
+    </div>
+    <div class="chart-card">
+      <h2>Wooley model forecast history vs. reality</h2>
+      <p class="chart-sub">Same idea, for the Wooley model's own forecast history over the same
+        event.</p>
+      <img src="storm_overlay_wooley.png" alt="Wooley model forecast history vs. reality" loading="lazy"
+           style="width:100%;display:block;border:1px solid var(--border);border-radius:10px;"
+           onerror="this.closest('.chart-card').style.display='none'">
+    </div>
+  </div>
+
+  <div class="chart-card">
+    <h2>Both models vs. reality, this event</h2>
+    <p class="chart-sub">Every forecast either model has issued since this event began, in one
+      chart &mdash; <b style="color:var(--accent-line-alt)">Wooley model (solid)</b> vs.
+      <b style="color:var(--accent-line)">NWS (dashed)</b>, both against the real trajectory.</p>
+    <img src="storm_overlay_both.png" alt="Both models vs. reality, this event" loading="lazy"
+         style="width:100%;display:block;border:1px solid var(--border);border-radius:10px;"
+         onerror="this.closest('.chart-card').style.display='none'">
+  </div>
+
   <div class="notes">
     <div class="note">
       <h3>Why two separate forecasts</h3>
@@ -231,7 +261,9 @@ footer{margin-top:2.5rem; font-size:0.78rem; color:var(--ink-muted); line-height
       projects the next 7 days as that analog adjusted for the difference between the rain it
       actually saw and the rain forecast now. A rough analog tool, not a model - a genuine
       cross-check worth a skeptical read, not a replacement for the forecasts above.</p>
-    <img src="jeffrey_predictor.png" alt="Jeffrey Blair Abbott Predictor" style="width:100%;display:block;border:1px solid var(--border);border-radius:10px;">
+    <img src="jeffrey_predictor.png" alt="Jeffrey Blair Abbott Predictor" loading="lazy"
+         style="width:100%;display:block;border:1px solid var(--border);border-radius:10px;"
+         onerror="this.closest('.chart-card').style.display='none'">
   </div>
 
   <div class="chart-card">

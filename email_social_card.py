@@ -358,6 +358,25 @@ def build_report_html(data, include_personal=True, nonce=''):
   <img src="{cid('chart_jeffrey_predictor')}" alt="Jeffrey Blair Abbott Predictor" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
 """
 
+    # Storm overlay charts (build_storm_overlay_charts.py) - only present while a flood event is
+    # active (same gate as the Jeffrey predictor above); each gated independently since a long
+    # event with no NWS issuance history found (or vice versa) can still produce the other.
+    nws_overlay_img = ''
+    if os.path.exists(f'{PROJECT_DIR}\\storm_overlay_nws.png'):
+        nws_overlay_img = (f'  <img src="{cid("chart_storm_overlay_nws")}" alt="NWS forecast history vs. reality" '
+                            f'style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">\n')
+    wooley_overlay_img = ''
+    if os.path.exists(f'{PROJECT_DIR}\\storm_overlay_wooley.png'):
+        wooley_overlay_img = (f'  <img src="{cid("chart_storm_overlay_wooley")}" alt="Wooley model forecast history vs. reality" '
+                               f'style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">\n')
+    combined_overlay_section = ''
+    if os.path.exists(f'{PROJECT_DIR}\\storm_overlay_both.png'):
+        combined_overlay_section = f"""
+  <h2 style="font-size:16px;margin:24px 0 4px;">Both models vs. reality, this event</h2>
+  <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;margin:0 0 8px;">Every forecast either model has issued since this event began, overlaid on the real Jesup trajectory so far - lighter shades are earlier issuances, darker are more recent.</p>
+  <img src="{cid('chart_storm_overlay_both')}" alt="Both models vs. reality, this event" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
+"""
+
     byline = (f"Generated <b>{fmt_date_short(data['generated_at'])}</b> from live USGS/NOAA/SJRWMD data &middot; "
               f"NWS guidance issued {fmt_date_short(data['nws_issued_harney'])} &middot; all elevations <b>NAVD88</b> "
               f"&middot; all times Eastern")
@@ -380,10 +399,12 @@ def build_report_html(data, include_personal=True, nonce=''):
   <h2 style="font-size:16px;margin:20px 0 4px;">NWS-based forecast</h2>
   <img src="{cid(f'chart_nws{suffix}')}" alt="NWS-based forecast chart" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
   <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;">{nws_summary}</p>
-
+  {nws_overlay_img}
   <h2 style="font-size:16px;margin:20px 0 4px;">Wooley model</h2>
   <img src="{cid(f'chart_p2{suffix}')}" alt="Wooley model forecast chart" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
   <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;">{p2_summary}</p>
+  {wooley_overlay_img}
+  {combined_overlay_section}
   {hefs_note}
   {correction_section}
   {trend_section}
@@ -512,6 +533,9 @@ def send_email(data, recipients, include_personal=True):
         ('chart_monroe_rate', 'monroe_rate.png'),
         ('chart_combined_rate', 'rate_combined.png'),
         ('chart_jeffrey_predictor', 'jeffrey_predictor.png'),
+        ('chart_storm_overlay_nws', 'storm_overlay_nws.png'),
+        ('chart_storm_overlay_wooley', 'storm_overlay_wooley.png'),
+        ('chart_storm_overlay_both', 'storm_overlay_both.png'),
     ]
     if include_personal:
         images.insert(1, ('social_card_personal', 'social_graphic_personal.png'))
@@ -634,9 +658,15 @@ def _update_archive_and_get_links():
 
     if not kept_dates:
         return ''
+    # %-d (no leading zero) isn't portable to Windows' strftime - build the "Month D, Year" label
+    # by hand instead. Today IS included (not excluded) and labeled distinctly - per explicit user
+    # feedback that an empty-looking list on day one read as "the feature isn't working," even
+    # though a cold start with nothing yet OLDER than today is the expected, correct first state.
+    def _label(d):
+        return f'{d.strftime("%B")} {d.day}, {d.year}' + (' (today)' if d == today else '')
     items = ''.join(
-        f'<li><a href="archive/{d.isoformat()}/index.html">{d.strftime("%B %-d, %Y")}</a></li>'
-        for d in kept_dates if d != today
+        f'<li><a href="archive/{d.isoformat()}/index.html">{_label(d)}</a></li>'
+        for d in kept_dates
     )
     if not items:
         return ''
@@ -694,8 +724,18 @@ def main():
         return
 
     logging.info(f'new forecast detected (harney={harney_issued}, monroe={monroe_issued}) - regenerating card')
-    for step, args in (('build_fan_chart_data.py', []), ('build_correction_charts.py', []),
+    for step, args in (('build_fan_chart_data.py', []),
+                       # Splices the freshly-written fan_chart_data.json into the dashboard
+                       # artifact's own `const DATA` block - genuinely missing from this list until
+                       # caught here (build_everything.py, the manual one-off runner, had always
+                       # called it; this live scheduled path never did, so the published dashboard's
+                       # embedded data was only ever as fresh as the last manual run, not actually
+                       # refreshed every send as the "update GitHub Pages every email send" feature
+                       # was supposed to do).
+                       ('inject_fan_data.py', []),
+                       ('build_correction_charts.py', []),
                        ('build_trend_charts.py', []), ('build_jeffrey_predictor.py', []),
+                       ('build_storm_overlay_charts.py', []),
                        ('build_social_graphic_data.py', []), ('build_social_graphic_image.py', []),
                        ('build_email_charts.py', []),
                        # NWS-forced secondary cards for the email's own end-of-message comparison

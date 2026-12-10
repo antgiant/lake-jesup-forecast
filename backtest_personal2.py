@@ -20,8 +20,18 @@ ASOS station as a proxy, same as the "local" rain feature, rather than a separat
 source at the Wekiva coordinate (no clean ASOS-equivalent station sits there, and building a
 gridded 6-hourly MRMS pipeline was out of scope for this build - see Phase 0 notes).
 """
-import json, csv, datetime, math
+import json, csv, datetime, math, os
 import data_store as ds
+
+# These *_6h.json caches were found split across two locations - most sit in this same directory,
+# but wekiva/vrb/xmr sit one level up in the private project root instead (likely added after the
+# repo split, never relocated) - a real pre-existing inconsistency, not something to "fix" by
+# moving files around here. load_6h_series was a bare relative open() until a cwd-dependent
+# FileNotFoundError surfaced (this module had never been invoked from any cwd but the project root
+# until build_storm_overlay_charts.py started importing it as part of the live scheduled
+# pipeline); checking both locations handles either placement regardless of invocation cwd.
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+_ROOT_DIR = os.path.dirname(_SCRIPT_DIR)
 
 STEPS_PER_DAY = 4
 MAX_HORIZON_STEPS = 32       # 8 days - truncated from 14; see module docstring
@@ -59,8 +69,11 @@ TREND_LOOKBACK_STEPS = 4     # 1 day
 # Data loading
 # ---------------------------------------------------------------------------
 def load_6h_series(path):
-    raw = json.load(open(path))
-    return {datetime.datetime.fromisoformat(k): v for k, v in raw.items()}
+    for base in (_SCRIPT_DIR, _ROOT_DIR):
+        full = os.path.join(base, path)
+        if os.path.exists(full):
+            return {datetime.datetime.fromisoformat(k): v for k, v in json.load(open(full)).items()}
+    raise FileNotFoundError(path)
 
 harney = load_6h_series('harney_6h.json')
 monroe = load_6h_series('monroe_6h.json')
