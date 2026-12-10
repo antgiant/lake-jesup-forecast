@@ -9,9 +9,13 @@ are built client-side by JavaScript, which essentially no email client executes;
 page would show an empty shell. This instead computes the same stats/summaries directly from
 fan_chart_data.json in Python and renders them as plain HTML (no script needed), with the social
 share card image inlined at the very top. The interactive line charts (compare/NWS/P2) are instead
-sent as static PNGs (build_email_charts.py) rather than linked to a live page - there is no
-standing live dashboard; an earlier version of this email linked to one, but it was a Claude
-Artifact that goes stale/disappears, so that link was removed.
+sent as static PNGs (build_email_charts.py) rather than linked to a live page.
+
+There IS now a standing live dashboard: every successful email send also publishes the regenerated
+dashboard/ checkout to GitHub Pages (see publish_dashboard()) - https://antgiant.github.io/
+lake-jesup-dashboard/. An earlier version of this email linked to a live page too, but it was a
+Claude Artifact that goes stale/disappears, so that link was removed at the time; GitHub Pages is
+a genuinely stable URL instead.
 
 Reuses the SAME Gmail SMTP credentials already configured for the existing "Comics" scheduled
 task - read directly from their original location at runtime every run, never copied into this
@@ -581,6 +585,40 @@ def send_push_notification(data, image_url=None):
     logging.info(f'push notification sent: successCount={resp.get("successCount")} '
                  f'failureCount={resp.get("failureCount")}')
 
+# Live dashboard publishing - per explicit user request, every email send also updates the public
+# GitHub Pages site (https://antgiant.github.io/lake-jesup-dashboard/) so there's finally a stable
+# URL that stays current (an earlier version of this email linked to a Claude Artifact instead, but
+# those go stale/disappear - see this module's own docstring). A NORMAL commit + push each cycle,
+# deliberately NOT force-pushed/amended - per explicit user decision, recent history should stay
+# browsable (what did the dashboard look like a few hours ago), not thrown away every cycle. This
+# can fire every 30 minutes during an active event, so left unchecked the repo would grow
+# indefinitely - see scrub_dashboard_history.py, a SEPARATE, manually/periodically-run script that
+# squashes everything older than a retention window into one commit via a one-time force-push,
+# instead of this routine per-cycle publish ever needing that (riskier, permission-gated) operation.
+# Never raises past this function - a publish failure should not prevent the email that was already
+# sent, or block saving state for next cycle (same convention send_push_notification's own caller
+# already uses).
+def publish_dashboard():
+    import shutil
+    index_path = os.path.join(PROJECT_DIR, 'index.html')
+    artifact_path = os.path.join(PROJECT_DIR, 'fan_chart_artifact.html')
+    if os.path.exists(artifact_path):
+        shutil.copyfile(artifact_path, index_path)  # GitHub Pages serves index.html by default
+    status = subprocess.run(['git', 'status', '--porcelain'], cwd=PROJECT_DIR,
+                             capture_output=True, text=True)
+    if not status.stdout.strip():
+        logging.info('dashboard unchanged - nothing to publish')
+        return
+    subprocess.run(['git', 'add', '-A'], cwd=PROJECT_DIR, check=True)
+    subprocess.run(['git', 'commit', '-q', '-m',
+                    f'Dashboard update {datetime.datetime.now(datetime.timezone.utc).isoformat()}'],
+                   cwd=PROJECT_DIR, check=True)
+    result = subprocess.run(['git', 'push', 'origin', 'master'], cwd=PROJECT_DIR,
+                             capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f'dashboard push failed: {result.stderr[-2000:]}')
+    logging.info('published updated dashboard to GitHub Pages')
+
 def main():
     harney_issued, harney_latest_valid = fetch_forecast_summary('GENF1')
     monroe_issued, monroe_latest_valid = fetch_forecast_summary('SNFF1')
@@ -627,6 +665,10 @@ def main():
         send_push_notification(data)  # image_url=None for now - see send_push_notification's docstring
     except Exception:
         logging.exception('push notification failed (email already sent OK)')
+    try:
+        publish_dashboard()
+    except Exception:
+        logging.exception('dashboard publish failed (email already sent OK)')
 
     if mode != 'active':
         if set_task_interval(ACTIVE_INTERVAL_MIN):

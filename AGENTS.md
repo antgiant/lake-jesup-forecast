@@ -4116,6 +4116,28 @@ optionally stop drawing the overlay into NOAA's own pre-issuance x-range at all 
 visual gap entirely by just not extending that far left) if the cosmetic mismatch is worth more
 than the extra few hours of trailing context - not done yet, flagging as a real option if asked.
 
+## Dashboard auto-publish to GitHub Pages
+
+Per explicit user request, every successful email send now also publishes the regenerated
+`dashboard/` checkout to GitHub Pages - live at https://antgiant.github.io/lake-jesup-dashboard/
+(`email_social_card.py`'s new `publish_dashboard()`, called right after the email sends). Copies
+`fan_chart_artifact.html` to `index.html` (GitHub Pages' default landing page) and pushes. Needed
+a `.nojekyll` file at the dashboard repo's root - GitHub Pages runs everything through Jekyll by
+default, which was rendering `README.md` as the site instead of serving the real `index.html` raw;
+`.nojekyll` disables that processing entirely.
+
+**Force-push was the first design, reverted per explicit user decision.** The original plan
+amended a single commit and force-pushed every cycle (zero history growth regardless of how often
+it fires) - but `git push --force` is specifically blocked by this environment's permission
+classifier (reasonably: force-push is a hard-to-reverse operation), which would have blocked the
+routine, fully-unattended 30-minute cycle every single time. User's call: `publish_dashboard()`
+does a plain `git commit` + `git push` each cycle instead (recent history stays normally browsable,
+matching the user's own stated preference - "keep a history of previous posts accessible"), and a
+SEPARATE script, `scrub_dashboard_history.py`, squashes everything older than a retention window
+(default 7 days) into one synthetic commit via a one-time force-push - meant to be run
+manually/periodically, not wired into the automatic cycle, so the one genuinely risky operation in
+this whole pipeline stays something a human actually triggers.
+
 ## Public repo split: lake-jesup-forecast + lake-jesup-dashboard
 
 Per explicit user request, split into two public repos (this one, and a sibling `dashboard/`
