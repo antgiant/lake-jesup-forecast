@@ -4088,9 +4088,30 @@ gap-check also used, which argues against a remaining bug in our own pixel math 
 forecast region - so if there's a real residual issue, it's most likely isolated to how NOAA's own
 "observed" portion is sourced/assimilated (possibly a different, more-processed feed than the live
 USGS instantaneous reading this project fetches independently), not a repeat of the same datum bug.
-**Not fully resolved** - flagged here rather than claimed fixed; revisit with a more reliable way to
-isolate the actual trace pixels (e.g. matching the exact line color/width NOAA renders it with,
-rather than a generic "near-black" threshold) if it keeps showing up.
+**Resolved - NOAA's own chart, not ours.** Per the user's own suggestion ("generate the nws png
+files, perhaps that will clarify things"), pulled the cached GENF1 HEFS PNG directly - NOAA's own
+unmodified chart, no overlay of ours anywhere near it - and the same gap is visibly there: the
+black "observed" line ends around 11.6-11.7 ft at Dec 08, the blue "median" forecast line picks up
+around 10.6 ft, a real discontinuity baked into NOAA's own rendering. Checked SNFF1 (Monroe) the
+same way for comparison: its observed-to-forecast handoff is seamless, no gap at all - so this
+isn't a universal HEFS rendering quirk, it's specific to how GENF1's ensemble model's own initial
+state compares to the raw telemetry at this particular issuance. Either way, it's NOAA's own data,
+not a placement bug in `render_png_overlay` - closing this out rather than leaving it flagged.
+
+## Public repo split: lake-jesup-forecast + lake-jesup-dashboard
+
+Per explicit user request, split into two public repos (this one, and a sibling `dashboard/`
+holding only generated output), with a local-only private parent (`Scratch1`) that is never pushed
+anywhere, holding `personal_thresholds.py`/`personal_email_config.py` (real values) one directory
+above both. Every script's file I/O anchored to its own location (`os.path.dirname(os.path.
+abspath(__file__))`), not cwd, so the pipeline runs correctly regardless of invocation directory -
+see each script's own `DASHBOARD_DIR`/`BASE_DIR` comment. Full privacy sweep done before any push
+(grepped every text file for the real threshold values, email addresses, and push-notification
+token/group-id; found and scrubbed several AGENTS.md mentions the first pass missed - a real email
+address and the real threshold values had been documented inline in the project history). The
+Windows scheduled task and personal_email_config.py's PROJECT_DIR were updated to point at the new
+paths - verified via a full 9-step pipeline smoke test (including both NWS-forced variants) before
+either repo was pushed.
 
 Before -> after (half_life=8.0 days), full 2022 holdout, `daily_breakdown_all_days.py`:
 
