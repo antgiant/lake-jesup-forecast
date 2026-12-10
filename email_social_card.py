@@ -584,12 +584,19 @@ def send_push_notification(data, image_url=None):
         # build_report_html() above; see that call's own comment for the real incident.
         overall_peak, overall_peak_past = effective_peak(bsgd.true_recent_peak(data, nws_forecast_pts), baseline)
     else:
-        overall_peak, overall_peak_past = effective_peak(peak_of(p2_series), p2_series[0])
+        baseline = p2_series[0]
+        overall_peak, overall_peak_past = effective_peak(peak_of(p2_series), baseline)
 
     if overall_peak_past:
-        # No "observed" claim here either - see the comment above effective_peak()'s definition.
-        body = (f"Receding from peak {ft_in(overall_peak['median'])} around "
-                f"{fmt_date_weekday(overall_peak['date'])} · issued {fmt_date_short(data['nws_issued_harney'])}")
+        # Per explicit user request: past peak, lead with where things stand NOW (current height,
+        # how far below the peak that is) rather than the peak itself - the peak's own height/date
+        # is still the social card/email's job, this notification's job is "where are we right now
+        # relative to it." below_in is whole inches, same precision ft_in() itself uses here -
+        # never negative in practice (effective_peak() only calls a peak "past" once the current
+        # reading is at or below it, give or take its own small RISE_EPSILON_FT noise floor).
+        below_in = round((overall_peak['median'] - baseline['median']) * 12)
+        body = (f"Current height is {ft_in(baseline['median'])}. Below peak by {below_in} in "
+                f"as of {fmt_date_short(baseline['date'])}")
     else:
         body = (f"Peak {ft_in(overall_peak['median'])} around {fmt_date_weekday(overall_peak['date'])} "
                 f"· issued {fmt_date_short(data['nws_issued_harney'])}")
