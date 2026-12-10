@@ -1,18 +1,18 @@
-"""Builds three charts for the scheduled email - Harney, Monroe, and Personal 2.0's own Jesup-level
+"""Builds three charts for the scheduled email - Harney, Monroe, and Wooley model's own Jesup-level
 trajectory - each showing the PREVIOUS forecast cycle's trajectory, real observed data since then,
 and the BRAND-NEW forecast - so at a glance you can see where the forecast was right/wrong last
 cycle and how the new cycle corrected for it (exactly the kind of diff this project's own
 investigations have been doing by hand - see AGENTS.md's "two extra inches" / Harney revision
 write-ups). The Harney/Monroe charts compare NWS's own raw gauge forecasts and prefer overlaying
-real data directly onto NOAA's own archived HEFS chart PNG; the Personal 2.0 chart has no such real
+real data directly onto NOAA's own archived HEFS chart PNG; the Wooley model chart has no such real
 PNG to overlay (it's this project's own model, not NWS's) so it's always the hand-drawn
 reconstruction. Unlike the gauge charts (personal-only, since they're embedded with property
-marker lines), the Personal 2.0 chart goes in BOTH email variants.
+marker lines), the Wooley model chart goes in BOTH email variants.
 
 Reads the new forecast from fan_chart_data.json (already fetched fresh by build_fan_chart_data.py,
 which must run first in the pipeline) rather than re-fetching NWS - one less live call. The
 PREVIOUS forecast is this script's own persisted state (nws_forecast_history.json for Harney/
-Monroe, p2_forecast_history.json for Personal 2.0, keyed off its own 6-hourly reference bin rather
+Monroe, p2_forecast_history.json for Wooley model, keyed off its own 6-hourly reference bin rather
 than NWS's issuance) - the only state kept across runs; everything else in this project's live
 scripts refetches fresh every time. On the very first run (no history yet) for either, there's
 nothing to compare against - it just saves the current forecast as the baseline and skips that
@@ -40,7 +40,7 @@ GAUGES = {'harney': ('GENF1', '02234000', p.HARNEY_NAVD88_OFFSET),
           'monroe': ('SNFF1', '02234500', p.MONROE_NAVD88_OFFSET)}
 
 # Beyond this, a saved "previous" cycle is too old to meaningfully compare against - NWS issues
-# every 6-12h and Personal 2.0 every 6h, so a gap this large almost certainly means the scheduled
+# every 6-12h and Wooley model every 6h, so a gap this large almost certainly means the scheduled
 # task was dormant for a long stretch (one storm's forecasts fully expired, then a new one arrived
 # much later - see email_social_card.py's active/dormant polling). Comparing against it would mean
 # fetching actual data across that whole gap - empirically, USGS's IV service (fetch_actual_series)
@@ -53,7 +53,7 @@ GAUGES = {'harney': ('GENF1', '02234000', p.HARNEY_NAVD88_OFFSET),
 # this cycle) avoids the stall AND fixes a related bug: if the comparison had instead raised
 # partway through (a timeout, an oversized fetch), save_history()/save_p2_history() never runs -
 # so the SAME ancient reference gets retried forever, with the gap only growing larger on every
-# subsequent attempt, never recovering on its own. SJRWMD's Jesup telemetry (Personal 2.0's actual
+# subsequent attempt, never recovering on its own. SJRWMD's Jesup telemetry (Wooley model's actual
 # data) doesn't have this problem - its chunk size covers ~2.85 years each - but the cap still
 # applies there too, since a multi-month "previous vs actual" chart would be pointless either way.
 MAX_GAP = datetime.timedelta(days=14)
@@ -338,10 +338,10 @@ def p2_points_for_history(points_p2_full):
     return out
 
 def build_p2_correction_chart(data):
-    """Personal 2.0's own "previous forecast vs. actual vs. new forecast" chart - same concept as
-    the Harney/Monroe charts above, but for Personal 2.0's own Jesup-level trajectory. There's no
-    real NOAA-drawn PNG to overlay here (Personal 2.0 is this project's own model, not NWS's), so
-    this is always the hand-drawn build_chart() reconstruction. Keyed off Personal 2.0's own
+    """Wooley model's own "previous forecast vs. actual vs. new forecast" chart - same concept as
+    the Harney/Monroe charts above, but for Wooley model's own Jesup-level trajectory. There's no
+    real NOAA-drawn PNG to overlay here (Wooley model is this project's own model, not NWS's), so
+    this is always the hand-drawn build_chart() reconstruction. Keyed off Wooley model's own
     6-hourly reference bin (points_p2_full[0]['date']), not NWS's issuance - the two update on
     independent schedules, but this only actually runs when main() below is already rebuilding
     (i.e. an NWS issuance changed), so in practice it still only fires once per email cycle."""
@@ -353,20 +353,20 @@ def build_p2_correction_chart(data):
         now = datetime.datetime.now(datetime.timezone.utc)
         gap = now - parse_dt(hist['reference'])
         if gap > MAX_GAP:
-            print(f'  previous Personal 2.0 forecast history is stale ({gap.days}d old, likely a '
+            print(f'  previous Wooley model forecast history is stale ({gap.days}d old, likely a '
                   f'long dormancy) - reseeding baseline instead of comparing across it')
             hist = None
     if hist is None:
-        print("No previous Personal 2.0 forecast on record yet - saving this cycle as the baseline.")
+        print("No previous Wooley model forecast on record yet - saving this cycle as the baseline.")
         save_p2_history(p2_reference, new_points)
         return False
     if hist['reference'] == p2_reference:
-        print("Personal 2.0's reference bin unchanged since last saved history - nothing new to compare.")
+        print("Wooley model's reference bin unchanged since last saved history - nothing new to compare.")
         return False
     actual = p.fetch_jesup_series(parse_dt(hist['reference']))
     wrote = build_chart('personal2', os.path.join(DASHBOARD_DIR, 'personal2_correction.png'), hist['reference'], hist['points'],
                          p2_reference, new_points, actual, new_line_color=bec.P2_LINE,
-                         title_label='Personal 2.0')
+                         title_label='Wooley model')
     save_p2_history(p2_reference, new_points)
     return wrote
 

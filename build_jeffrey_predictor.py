@@ -42,7 +42,7 @@ series, jesup_harney_merged.csv, monroe_dv.rdb, and predict_jesup_crest's upper-
 rain accessors (cached per-station under cache/once/); writes jeffrey_predictor.png - or deletes it
 if the flood signature isn't currently present)
 """
-import datetime, math, os
+import datetime, json, math, os
 import build_email_charts as bec
 import predict_jesup_crest as p
 import chart_markers as cm
@@ -93,7 +93,7 @@ Y0_WEIGHT = 0.25  # how much the antecedent-stage (starting lake level) term cou
 def load_historical():
     """{date: height_ft}, {date: rain_in}, {date: harney_ft NAVD88}, {date: monroe_ft NAVD88}.
     `rain` is predict_jesup_crest.fetch_relevant_rain_daily() - upper-basin + local (Sanford)
-    summed, the two rainfall locations Personal 2.0's own regression found predictive - not
+    summed, the two rainfall locations the Wooley model's own regression found predictive - not
     data_store's single Open-Meteo point near Jesup's own coordinates, which isn't one of those
     two locations at all. Covers 1996-present in one call (cached incrementally), so the SAME
     dict also serves as the "live/recent" rain source below - there's no separate historical-vs-
@@ -139,6 +139,44 @@ def find_onset(rates, end_day, floor=ONSET_RATE_FLOOR, lookback_days=ONSET_LOOKB
             return d
         d = prev
     return earliest
+
+ONSET_STATE_PATH = os.path.join(ds.FORECAST_DIR, 'jeffrey_onset_state.json')
+ONSET_STATE_MAX_GAP_DAYS = 3  # if this script hasn't run (gate inactive) for longer than this,
+                              # treat the next active cycle as a genuinely NEW event, not a
+                              # continuation - same spirit as build_correction_charts.py's own
+                              # MAX_GAP convention for "has this been dormant long enough to reseed."
+
+def get_stable_onset(live_rates, live_end):
+    """find_onset() re-run fresh every cycle was a real bug, user-caught: it finds the single
+    FASTEST-rate day within a SLIDING 30-day lookback ending at "today", then walks backward from
+    THERE - so as a long-running event (weeks, not days) produces a later secondary rain pulse with
+    a higher instantaneous rate than its own original onset, the detected onset silently jumps
+    FORWARD to anchor on that later spike instead of the event's true start (confirmed directly:
+    onset moved from 2026-11-16 to 2026-11-18 between two runs less than a day apart, with no new
+    storm - likely compounded by Nov 18's rate sitting only marginally above ONSET_RATE_FLOOR,
+    making it sensitive to ordinary data-revision noise too). Each jump re-bases the whole live
+    curve's t=0, which is what visually reads as "the historical overlay keeps getting pulled to
+    the right" - the live curve's own reference point is moving, not the historical one.
+
+    Fixed by making the onset STICKY for the duration of one continuous event: computed fresh via
+    find_onset() only the first time (or after a long-enough gap implies the previous event truly
+    ended - see ONSET_STATE_MAX_GAP_DAYS), then persisted and reused unchanged every subsequent
+    cycle regardless of what new rate spikes occur later in the same event."""
+    today = live_end
+    state = None
+    try:
+        state = json.load(open(ONSET_STATE_PATH))
+    except FileNotFoundError:
+        pass
+    if state is not None:
+        last_seen = datetime.date.fromisoformat(state['last_seen'])
+        if (today - last_seen).days <= ONSET_STATE_MAX_GAP_DAYS:
+            onset = datetime.date.fromisoformat(state['onset'])
+            json.dump({'onset': onset.isoformat(), 'last_seen': today.isoformat()}, open(ONSET_STATE_PATH, 'w'))
+            return onset
+    onset = find_onset(live_rates, live_end)
+    json.dump({'onset': onset.isoformat(), 'last_seen': today.isoformat()}, open(ONSET_STATE_PATH, 'w'))
+    return onset
 
 def build_sequence(heights, harney, monroe, rates, onset, end):
     """Returns (dates, raw_triples, y0) for day in [onset, end] (inclusive) where height, rate,
@@ -361,7 +399,7 @@ def main():
                   for d, v in sorted(live_heights.items())]
     live_rates = {t.date(): r for t, r in cm.rate_of_change(live_dated, window=5)}
     live_end = max(live_heights)
-    live_onset = find_onset(live_rates, live_end)
+    live_onset = get_stable_onset(live_rates, live_end)
     live_dates, live_triples, live_y0 = build_sequence(live_heights, live_harney, live_monroe, live_rates,
                                                          live_onset, live_end)
     if len(live_triples) < 2:

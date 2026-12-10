@@ -1,6 +1,6 @@
 """Shared reference-line logic (historical Jesup storm peaks + the user's own property thresholds)
 used by every chart that plots Lake Jesup levels - the social card (build_social_graphic_image.py)
-and the NWS/Personal 2.0/Compare charts (build_email_charts.py) - so "which floods/thresholds get a
+and the NWS/Wooley model/Compare charts (build_email_charts.py) - so "which floods/thresholds get a
 line" can never drift between charts that appear side by side in the same email. Storm peaks are
 public (shown everywhere); PERSONAL_THRESHOLDS are private and only ever drawn on the
 email-only "personal" variant of a chart, never the publicly-shareable one.
@@ -58,8 +58,8 @@ def in_range_markers(y_min, y_max, storm_peaks, extra_items=()):
 
 # ---------------------------------------------------------------------------
 # Y-axis tick selection + labeling - shared by every line chart this project draws (the social
-# card, build_email_charts.py's Compare/NWS/Personal 2.0 charts, and build_correction_charts.py's
-# Harney/Monroe/Personal 2.0 correction charts) so "how the axis is scaled and labeled" can never
+# card, build_email_charts.py's Compare/NWS/Wooley model charts, and build_correction_charts.py's
+# Harney/Monroe/Wooley model correction charts) so "how the axis is scaled and labeled" can never
 # drift between them, same principle PERSONAL_THRESHOLDS above applies to marker lines.
 # ---------------------------------------------------------------------------
 # (step_in, decimals): a candidate tick step in inches, paired with how many decimal places that

@@ -22,7 +22,9 @@ def run(args, **kw):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--keep-days', type=int, default=7)
+    ap.add_argument('--keep-days', type=int, default=60)  # matches ARCHIVE_RETENTION_DAYS in
+                                                           # email_social_card.py - "a full storm's
+                                                           # worth", per explicit user request
     ap.add_argument('--dry-run', action='store_true')
     args = ap.parse_args()
 

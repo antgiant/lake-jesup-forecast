@@ -162,7 +162,7 @@ def build_report_html(data, include_personal=True, nonce=''):
     # the top of the personal email (replacing the public one there), and the public card instead
     # moves to the very end (so a personal-email reader can still forward just that one, safely) -
     # the public email is unaffected either way, public card stays at the top, nothing at the end.
-    # Both top-of-email cards now always show Personal 2.0's forecast (build_social_graphic_data.py
+    # Both top-of-email cards now always show the Wooley model's forecast (build_social_graphic_data.py
     # defaults to it per explicit user decision); the NWS-forced versions of both card variants are
     # added at the very end of EVERY email (public and personal alike) for reference - see
     # end_card_html below.
@@ -193,13 +193,13 @@ def build_report_html(data, include_personal=True, nonce=''):
 """
 
     # NWS-forced versions of the card(s) - per explicit user decision, the cards above now always
-    # show Personal 2.0's own forecast (this project's own model - see AGENTS.md for why it wins
+    # show the Wooley model's own forecast (this project's own model - see AGENTS.md for why it wins
     # historically), so NWS's own guidance is kept visible here at the very end instead of being
     # dropped entirely. Rendered by build_social_graphic_image.py's own 'nws'-forced run (see
-    # build_everything.py) into separate files/cids, never mixed with the Personal 2.0 ones above.
+    # build_everything.py) into separate files/cids, never mixed with the Wooley model ones above.
     end_card_html += f"""
   <hr style="border:none;border-top:1px solid #d8e0ea;margin:28px 0 16px;">
-  <p style="font-size:11px;color:#8793a6;text-align:center;margin:0 0 6px;">For comparison - the same card using NWS's own guidance instead of Personal 2.0:</p>
+  <p style="font-size:11px;color:#8793a6;text-align:center;margin:0 0 6px;">For comparison - the same card using NWS's own guidance instead of the Wooley model:</p>
   <img src="{cid("social_card_nws")}" alt="Lake Jesup forecast share card (NWS model)" style="width:100%;max-width:460px;display:block;margin:0 auto;border:1px solid #d8e0ea;">
 """
     if include_personal:
@@ -221,7 +221,6 @@ def build_report_html(data, include_personal=True, nonce=''):
     observed = max((p for p in all_points if p['source'] == 'observed'), key=lambda p: p['days_ahead'])
     nws_series = [p for p in all_points if p['source'] in ('observed', 'nws')]
     p2_series = data['points_p2_full']
-    p2_anchor_lag_days = -p2_series[0]['days_ahead']
     # bsgd.true_recent_peak(), NOT peak_of(nws_series) - nws_series's own 'observed' points only
     # cover augmented_points()'s short ~1.5-day trailing window (enough for the chart's recent-
     # trend line, not enough to reliably find "the peak so far" - this basin's floods resolve over
@@ -236,7 +235,7 @@ def build_report_html(data, include_personal=True, nonce=''):
     # Lakes listed in river flow order (upstream to downstream): Harney, then Jesup (whose outlet
     # joins the St. Johns between Harney and Monroe, near Sanford), then Monroe - not the order
     # they were fetched/computed in. The single "highest projected crest" cell is split into one
-    # row per model (NWS, Personal 2.0) instead of collapsing to whichever is higher, since which
+    # row per model (NWS, Wooley model) instead of collapsing to whichever is higher, since which
     # one is higher is itself useful information, not just noise to be hidden.
     stats = [
         ('Harney now', ft_in(data['last_harney'], 2), 'USGS 02234000 · NAVD88'),
@@ -252,7 +251,7 @@ def build_report_html(data, include_personal=True, nonce=''):
         # self-contradictory; a bare date is accurate regardless of which branch made it "past".
         ('NWS peak so far (receding)' if nws_peak_past else 'NWS projected crest',
          ft_in(nws_peak['median'], 2), fmt_date_weekday(nws_peak['date'])),
-        ('Personal 2.0 peak so far (receding)' if p2_peak_past else 'Personal 2.0 projected crest',
+        ('Wooley model peak so far (receding)' if p2_peak_past else 'Wooley model projected crest',
          ft_in(p2_peak['median'], 2), fmt_date_weekday(p2_peak['date'])),
     ]
     stats_html = ''.join(
@@ -277,11 +276,7 @@ def build_report_html(data, include_personal=True, nonce=''):
                       f"{fmt_date_weekday(p2_peak['date'])}"
                       if p2_peak_past else
                       f"projects a peak of {ft_in_decimal(p2_peak['median'])} around {fmt_date_weekday(p2_peak['date'])}")
-    p2_summary = (f"Personal 2.0, this project's independent model (no NWS input), {p2_peak_clause} \u2014 real but modest "
-                  f"skill, a cross-check rather than a replacement for NWS, and the one that completes the "
-                  f"picture past where NWS's own guidance ends. Its own starting point sits about "
-                  f"{p2_anchor_lag_days:.2f} days behind the live reading above (USGS's instantaneous feed needs "
-                  f"a short window to finalize).")
+    p2_summary = f"The Wooley model, this project's independent model (no NWS input), {p2_peak_clause}."
 
     rows = []
     for p in all_points:
@@ -320,18 +315,18 @@ def build_report_html(data, include_personal=True, nonce=''):
   <img src="{cid('chart_harney_correction')}" alt="Harney: previous forecast vs actual vs new forecast" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
   <img src="{cid('chart_monroe_correction')}" alt="Monroe: previous forecast vs actual vs new forecast" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
 """
-    # Personal 2.0's own previous-vs-actual-vs-new chart (build_correction_charts.py) - unlike the
+    # The Wooley model's own previous-vs-actual-vs-new chart (build_correction_charts.py) - unlike the
     # Harney/Monroe charts above, there's no property data in a Jesup-level forecast-vs-actual
     # comparison, so this always goes in BOTH email variants, not gated by include_personal.
     if os.path.exists(f'{PROJECT_DIR}\\personal2_correction.png'):
         correction_section += f"""
-  <h2 style="font-size:16px;margin:24px 0 4px;">How Personal 2.0 fared against reality this cycle</h2>
-  <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;margin:0 0 8px;">Personal 2.0's own Jesup-level forecast from last cycle, real Jesup levels since then, and the brand-new forecast - the same before/after comparison as the Harney/Monroe charts above, but for this project's own independent model rather than NWS's raw gauge forecasts.</p>
-  <img src="{cid('chart_personal2_correction')}" alt="Personal 2.0: previous forecast vs actual vs new forecast" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
+  <h2 style="font-size:16px;margin:24px 0 4px;">How the Wooley model fared against reality this cycle</h2>
+  <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;margin:0 0 8px;">The Wooley model's own Jesup-level forecast from last cycle, real Jesup levels since then, and the brand-new forecast - the same before/after comparison as the Harney/Monroe charts above, but for this project's own independent model rather than NWS's raw gauge forecasts.</p>
+  <img src="{cid('chart_personal2_correction')}" alt="Wooley model: previous forecast vs actual vs new forecast" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
 """
 
     # Rate-of-change charts + past-7-days plain height charts (build_trend_charts.py) - none of
-    # these carry property-specific data, so (like the Personal 2.0 correction chart) they appear
+    # these carry property-specific data, so (like the Wooley model correction chart) they appear
     # in BOTH email variants, not gated by include_personal. Each image is individually gated on
     # existing, same pattern as the correction charts above. Rate-of-change comes FIRST (per
     # explicit user request) - it's the more immediately actionable "what's it doing right now"
@@ -386,8 +381,8 @@ def build_report_html(data, include_personal=True, nonce=''):
   <img src="{cid(f'chart_nws{suffix}')}" alt="NWS-based forecast chart" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
   <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;">{nws_summary}</p>
 
-  <h2 style="font-size:16px;margin:20px 0 4px;">Personal 2.0</h2>
-  <img src="{cid(f'chart_p2{suffix}')}" alt="Personal 2.0 forecast chart" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
+  <h2 style="font-size:16px;margin:20px 0 4px;">Wooley model</h2>
+  <img src="{cid(f'chart_p2{suffix}')}" alt="Wooley model forecast chart" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
   <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;">{p2_summary}</p>
   {hefs_note}
   {correction_section}
@@ -397,11 +392,7 @@ def build_report_html(data, include_personal=True, nonce=''):
   <div style="margin:20px 0;padding:14px 16px;background:#f6f8fb;border:1px solid #d8e0ea;border-radius:10px;">
     <h3 style="font-size:14px;margin:0 0 6px;">Why two separate forecasts</h3>
     <p style="font-size:12.5px;color:#4c5a70;line-height:1.5;margin:0 0 8px;">Lake Jesup has no NWS forecast point of its own, so the NWS-based forecast is NOAA/NWS's own deterministic forecast for Lake Harney and Lake Monroe, translated to Jesup &mdash; the most authoritative near-term guidance available, issued roughly every 6-12 hours, for about 5 days out.</p>
-    <p style="font-size:12.5px;color:#4c5a70;line-height:1.5;margin:0;">Personal 2.0 is this project's own, entirely independent 6-hourly model (rainfall + staged Wekiva River + chain-propagated ocean surge), extending to 8 days since NWS's own river forecast doesn't reach that far. Where the two disagree, that's real information, not a rendering issue &mdash; NWS's fuller hydrologic model is the one to trust more for the near term.</p>
-  </div>
-  <div style="margin:20px 0;padding:14px 16px;background:#f6f8fb;border:1px solid #d8e0ea;border-radius:10px;">
-    <h3 style="font-size:14px;margin:0 0 6px;">Where the bands come from</h3>
-    <p style="font-size:12.5px;color:#4c5a70;line-height:1.5;margin:0;">The NWS chart's band uses NOAA's own real HEFS ensemble uncertainty where available (falling back to this project's own out-of-sample error curve only when the HEFS chart can't be parsed for a given point). The Personal 2.0 chart's band is this project's own out-of-sample error at that much lead time, measured against 2022 held out from training.</p>
+    <p style="font-size:12.5px;color:#4c5a70;line-height:1.5;margin:0;">The Wooley model is this project's own, entirely independent 6-hourly model (rainfall + staged Wekiva River + chain-propagated ocean surge), extending to 8 days since NWS's own river forecast doesn't reach that far. Across 6 named historical floods it has been more accurate on average than the NWS-translated forecast &mdash; mean error 2.03in vs 3.87in, winning head-to-head on 32 of 42 forecasts compared &mdash; see <a href="https://github.com/antgiant/lake-jesup-forecast">the model's own repo</a> for the full methodology and validation. Where the two disagree, that's real information, not a rendering issue.</p>
   </div>
 
   <h2 style="font-size:16px;margin:24px 0 8px;">All forecast points (combined)</h2>
@@ -551,11 +542,11 @@ def send_push_notification(data, image_url=None):
     all_points = bsgd.augmented_points(data, nws_forecast_pts)
     nws_series = [p for p in all_points if p['source'] in ('observed', 'nws')]
     p2_series = data['points_p2_full']
-    # NWS is the one to report here, not whichever of NWS/Personal 2.0 happens to peak higher -
-    # that picked Personal 2.0's own, later, higher peak more often than not, which read as
+    # NWS is the one to report here, not whichever of NWS/Wooley model happens to peak higher -
+    # that picked the Wooley model's own, later, higher peak more often than not, which read as
     # "wrong" next to NWS's own more-authoritative near-term guidance. (Independent of which
     # model the email's own social card images show - see build_report_html's own comments.)
-    # Personal 2.0 only as a fallback if NWS genuinely has no forecast points at all.
+    # Wooley model only as a fallback if NWS genuinely has no forecast points at all.
     # Same past-vs-future distinction (PLUS the negligible-rise check) as build_report_html()'s
     # stats table/summaries - see effective_peak()'s own comment for the real incident this
     # guards against (a technically-still-ahead "peak" that was actually a trivial wobble about
@@ -598,12 +589,75 @@ def send_push_notification(data, image_url=None):
 # Never raises past this function - a publish failure should not prevent the email that was already
 # sent, or block saving state for next cycle (same convention send_push_notification's own caller
 # already uses).
+ARCHIVE_RETENTION_DAYS = 60  # per explicit user request - "a full storm's worth" (named storms in
+                             # this project's own history run 1-3 weeks; 60 days leaves real margin)
+
+def _update_archive_and_get_links():
+    """Snapshots today's dashboard state into archive/<YYYY-MM-DD>/ (overwriting any earlier
+    snapshot from the same day - one snapshot per CALENDAR day, not one per 30-minute cycle, so 60
+    days of retention stays a reasonable ~60 folders, not ~2880), prunes anything older than
+    ARCHIVE_RETENTION_DAYS, and returns the HTML for a "previous forecasts" links list (newest
+    first, today excluded since that's just the live page itself)."""
+    import shutil
+    archive_dir = os.path.join(PROJECT_DIR, 'archive')
+    os.makedirs(archive_dir, exist_ok=True)
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    today_dir = os.path.join(archive_dir, today.isoformat())
+    if os.path.exists(today_dir):
+        shutil.rmtree(today_dir)
+    os.makedirs(today_dir)
+    # Snapshot every top-level file EXCEPT the archive folder, git internals, and this same state/
+    # log pair already gitignored elsewhere - a full copy (HTML + every PNG/JSON it references), not
+    # just the HTML, since an archived page's own relative image links would otherwise silently
+    # point at whatever today's images happen to be instead of what they were on that archived day.
+    skip = {'archive', '.git', '.gitignore', '.nojekyll', 'CNAME', 'social_card_email_state.json',
+            'social_card_email.log'}
+    for name in os.listdir(PROJECT_DIR):
+        if name in skip:
+            continue
+        src = os.path.join(PROJECT_DIR, name)
+        if os.path.isfile(src):
+            shutil.copy2(src, os.path.join(today_dir, name))
+
+    cutoff = today - datetime.timedelta(days=ARCHIVE_RETENTION_DAYS)
+    kept_dates = []
+    for name in sorted(os.listdir(archive_dir)):
+        try:
+            d = datetime.date.fromisoformat(name)
+        except ValueError:
+            continue
+        if d < cutoff:
+            shutil.rmtree(os.path.join(archive_dir, name))
+        else:
+            kept_dates.append(d)
+    kept_dates.sort(reverse=True)
+
+    if not kept_dates:
+        return ''
+    items = ''.join(
+        f'<li><a href="archive/{d.isoformat()}/index.html">{d.strftime("%B %-d, %Y")}</a></li>'
+        for d in kept_dates if d != today
+    )
+    if not items:
+        return ''
+    return (f'<h3 style="font-size:0.92rem;margin:1.5rem 0 0.5rem;">Previous forecasts '
+            f'(last {ARCHIVE_RETENTION_DAYS} days)</h3><ul style="margin:0;padding-left:1.2rem;">{items}</ul>')
+
 def publish_dashboard():
     import shutil
     index_path = os.path.join(PROJECT_DIR, 'index.html')
     artifact_path = os.path.join(PROJECT_DIR, 'fan_chart_artifact.html')
     if os.path.exists(artifact_path):
         shutil.copyfile(artifact_path, index_path)  # GitHub Pages serves index.html by default
+
+    links_html = _update_archive_and_get_links()
+    if os.path.exists(index_path):
+        html = open(index_path, encoding='utf-8').read()
+        marker = '<div id="previousForecasts"></div>'
+        if marker in html:
+            html = html.replace(marker, f'<div id="previousForecasts">{links_html}</div>')
+            open(index_path, 'w', encoding='utf-8').write(html)
+
     status = subprocess.run(['git', 'status', '--porcelain'], cwd=PROJECT_DIR,
                              capture_output=True, text=True)
     if not status.stdout.strip():

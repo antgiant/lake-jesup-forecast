@@ -46,7 +46,14 @@ points = data['points']
 # model that ISN'T currently active (a real bug risk this file's own hardcoded 'nws' filter would
 # have hit silently the first time personal2 became active, caught before shipping).
 active_model = data.get('active_model', 'nws')
-MODEL_LABEL = {'nws': 'NWS', 'personal2': 'Personal 2.0'}[active_model]
+MODEL_LABEL = {'nws': 'NWS', 'personal2': 'Wooley model'}[active_model]
+# Real bug, user-caught: the median forecast line (and its peak label) were always drawn in a
+# single hardcoded NAVY regardless of active_model, so the NWS-forced and Wooley-model-forced
+# social cards were visually indistinguishable by color alone - the dataviz palette's own
+# NWS_LINE/P2_LINE slots (see build_email_charts.py, already used consistently everywhere else:
+# the compare chart, the web dashboard) were sitting right there unused. Fixed to key off
+# active_model the same way every other per-model color choice in this project already does.
+MODEL_COLOR = {'nws': bec.NWS_LINE, 'personal2': bec.P2_LINE}[active_model]
 fcst_pts = [p for p in points if p['source'] == active_model]
 # 'observed' now covers BOTH the ~12h real trailing history AND the current-moment anchor (see
 # build_social_graphic_data.py) - sorted oldest-first so `obs_pts[-1]` is always the current
@@ -445,7 +452,7 @@ for p0, p1 in zip(obs_pts, obs_pts[1:]):
 
 median_line = [(X(observed['days_ahead']), Y(observed['median']))] + \
               [(X(p['days_ahead']), Y(p['median'])) for p in fcst_pts]
-d.line(median_line, fill=NAVY, width=6*SCALE, joint='curve')
+d.line(median_line, fill=MODEL_COLOR, width=6*SCALE, joint='curve')
 ox, oy = X(observed['days_ahead']), Y(observed['median'])
 anchor_fill = ESTIMATED if observed.get('estimated') else INK
 d.ellipse([ox-11*SCALE, oy-11*SCALE, ox+11*SCALE, oy+11*SCALE], fill=anchor_fill, outline=PAPER, width=4*SCALE)
@@ -492,7 +499,8 @@ def finish_and_save(img, d, extra_items, out_path):
     if min_days <= peak['days_ahead'] <= max_days:
         peak_label = ft_in(peak['median'])
         tw = text_w(d, peak_label, F['peaklabel'])
-        d.text((X(peak['days_ahead']) - tw/2, Y(peak['median']) - F['peaklabel'].size - 14*SCALE), peak_label, font=F['peaklabel'], fill=NAVY)
+        peak_label_color = INK if peak_already_observed else MODEL_COLOR
+        d.text((X(peak['days_ahead']) - tw/2, Y(peak['median']) - F['peaklabel'].size - 14*SCALE), peak_label, font=F['peaklabel'], fill=peak_label_color)
 
     y = chart_bottom + 14*SCALE
 
@@ -523,27 +531,28 @@ def finish_and_save(img, d, extra_items, out_path):
 
     # ── footer band ──
     foot_pad_t, foot_pad_b = 26*SCALE, 22*SCALE
-    # Methodology text + source line are model-specific. Personal 2.0 is now the fixed default (per
-    # explicit user decision, not a live per-event pick - active_model_reason says so), so its
+    # Methodology text + source line are model-specific. The Wooley model is now the fixed default
+    # (per explicit user decision, not a live per-event pick - active_model_reason says so), so its
     # footnote explains WHY with the real backtest numbers instead of a live-comparison sentence
     # that no longer applies. Numbers below are the 6-named-storm backtest documented in AGENTS.md
     # (compare_p2_vs_nws_during_floods.py) - update this string if that backtest is ever rerun.
     if active_model == 'personal2':
         footnote = (
-            "Methodology: this is this project's own independently-built forecast model, not an "
-            "NWS product - a calibrated statistical model using Lake Harney's and Lake Monroe's own "
-            "trends, upstream basin rainfall, Wekiva River discharge, and coastal storm-surge "
-            "propagation, fit against 18+ years of historical data. The uncertainty shown comes from "
-            "this model's own validated historical accuracy at each lead time. "
+            "Methodology: this is this project's own independently-built forecast model (the Wooley "
+            "model), not an NWS product - a calibrated statistical model using Lake Harney's and Lake "
+            "Monroe's own trends, upstream basin rainfall, Wekiva River discharge, and coastal "
+            "storm-surge propagation, fit against 18+ years of historical data. The uncertainty shown "
+            "comes from this model's own validated historical accuracy at each lead time. "
             "Shown by default instead of NWS's own forecast because across 6 named historical floods "
             "this model has been more accurate on average - mean error 2.03in vs NWS's 3.87in, winning "
             "head-to-head on 32 of 42 forecasts compared. NWS's own guidance is still included "
             "separately, further down. Historical storm peaks come from "
             "Lake Jesup's own height gauge readings. All height numbers in this graphic are NAVD88. "
-            "Compare against NWS's own forecast yourself: Harney water.noaa.gov/gauges/genf1 and "
-            "Monroe water.noaa.gov/gauges/snff1."
+            "Full methodology and validation: github.com/antgiant/lake-jesup-forecast. Compare against "
+            "NWS's own forecast yourself: Harney water.noaa.gov/gauges/genf1 and Monroe "
+            "water.noaa.gov/gauges/snff1."
         )
-        source_line = f"Personal 2.0 forecast generated {fmt_date(active_model_issued_dt)} · card generated {fmt_date(generated_dt)}"
+        source_line = f"Wooley model forecast generated {fmt_date(active_model_issued_dt)} · card generated {fmt_date(generated_dt)}"
     else:
         footnote = (
             "Methodology: NOAA's National Weather Service, via its National Water Prediction Service "
@@ -551,9 +560,9 @@ def finish_and_save(img, d, extra_items, out_path):
             "Lake Monroe every 6 hours (~4–5 day horizon); this is translated to Lake Jesup via an "
             "unofficial calibrated regression equation, and the uncertainty shown is the combination of "
             "the NWS's HEFS ensemble uncertainty and the regression equation's own uncertainty. This "
-            "project also runs its own independent forecast model (Personal 2.0, shown by default "
+            "project also runs its own independent forecast model (the Wooley model, shown by default "
             "elsewhere in this report), shown here instead for direct comparison against NWS's own "
-            "official guidance. "
+            "official guidance. Full methodology and validation: github.com/antgiant/lake-jesup-forecast. "
             "Historical storm peaks come from Lake Jesup's own height gauge readings. All height numbers "
             "in this graphic are NAVD88. See the live NWS forecast yourself: Harney water.noaa.gov/gauges/"
             "genf1 and Monroe water.noaa.gov/gauges/snff1."

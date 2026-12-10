@@ -4489,3 +4489,82 @@ rather than going through `draw_chart`, so it draws the equivalent line itself, 
   closes the loop on the original "very high rainfall events change the basin shape" hypothesis
   from early in this investigation - tested directly with real lidar data, not just inferred from
   error patterns, and rejected.
+
+## Real bug: Jeffrey Blair Abbott Predictor's onset detection drifted later over a long event
+
+User report: "Initially the rise curve aligned really well but it keeps pulling the historical
+line to the right and now that initial curve looks quite unaligned." Confirmed directly: the
+live event's detected onset moved from 2026-11-16 to 2026-11-18 between two runs less than a day
+apart, with no new storm in between.
+
+**Root cause**: `find_onset()` finds the single FASTEST-rate day within a SLIDING 30-day lookback
+ending at "today" (not at the event's own start), then walks backward from there. Called fresh
+every cycle, this is unstable two ways for a long-running event (this flood: 24+ days and
+counting, far longer than a typical quick tropical-storm rise): (1) a later secondary rain pulse
+with a higher instantaneous rate than the original onset's own rise silently re-anchors the
+"fastest day" search onto itself, moving the detected onset forward; (2) the walk-back's stopping
+point is a hard threshold (`ONSET_RATE_FLOOR`) - Nov 18's rate (+0.080 ft/day) sits only
+marginally above it (0.05), making the exact onset date sensitive to ordinary data-revision noise
+in the trailing daily-mean values, not just genuine new storm activity. Either way, every cycle
+re-bases the live curve's own t=0 reference point, which is what visually reads as "the historical
+overlay keeps getting pulled to the right" - it's the LIVE curve's anchor moving, not the
+historical one.
+
+**Fix**: `get_stable_onset()` persists the detected onset (`cache/forecast/jeffrey_onset_state.
+json`, same established pattern as this project's other cross-cycle state files) and reuses it
+unchanged for the rest of one continuous event, recomputing fresh via `find_onset()` only the
+first time or after a gap long enough (`ONSET_STATE_MAX_GAP_DAYS=3`) to imply the previous event
+truly ended. Seeded the live state with the earlier, better-aligned 2026-11-16 value (observed
+directly, earlier the same day, before the drift) rather than freezing on the already-drifted
+2026-11-18. Verified visually after the fix: the historical analog (Irma 2017) once again tracks
+the real curve closely through the rise and crest.
+
+## Website + email overhaul (user-requested batch)
+
+Large batch of user-requested changes to both the email and the GitHub Pages dashboard
+(`https://antgiant.github.io/lake-jesup-dashboard/`, custom domain `jesup.wooleys.us`), in one
+pass:
+
+- **Renamed "Personal 2.0" to "the Wooley model"** everywhere user-facing (web page, email,
+  social-card PNGs, chart titles/legends) - internal code/module names (`predict_jesup_personal2.
+  py`, `p2_series`, etc.) deliberately left alone, see README's own note on this.
+- **Fixed a real color bug**: `build_social_graphic_image.py`'s median forecast line (and its peak
+  label) were always drawn in a single hardcoded NAVY regardless of `active_model` - the NWS-forced
+  and Wooley-model-forced social cards were visually indistinguishable by color alone, despite the
+  dataviz palette's own NWS_LINE (blue)/P2_LINE (orange) slots sitting right there unused (the
+  comment describing them was already in the file). Now keys off `active_model` like every other
+  per-model color choice already does. Also unified the web dashboard's own `--accent-line-alt`
+  (previously a different purple, inconsistent with the email/PNG's validated blue/orange pair) to
+  the exact same orange, and fixed the explicit dark-theme block, which was missing
+  `--accent-line-alt` entirely.
+- **Storm-peak label style on the web dashboard's SVG charts now matches the email/PNG charts**
+  exactly - black rounded box, white centered text, same stacking-to-avoid-overlap logic - replacing
+  the previous plain dashed-line-plus-gray-text style that read as a visually different language
+  from the email.
+- **Added every chart the email sends that the web page was missing**: the Harney/Monroe/Wooley
+  correction charts, the rate-of-change and 7-day-height charts, the Jeffrey Blair Abbott Predictor,
+  and an NWS-forced social card for direct comparison at the bottom.
+- **Moved the share card to the top of the page** (previously near the bottom, after everything
+  else).
+- **Both surfaces now link to the public model repo** (`github.com/antgiant/lake-jesup-forecast`)
+  wherever the Wooley model is introduced, and the repo's own README was expanded with a real
+  "how the model works" explanation, a validation section, and a "Caveats" section (the web
+  footer's "project notes" link points directly at it).
+- **Removed two stale/humility-framed sentences** (from before the model was validated as more
+  accurate than NWS on average) from both the web page's dynamic summary text and the email's
+  `p2_summary`, and rewrote "Why two separate forecasts" on both surfaces to state the real
+  validated comparison instead of the old "NWS's fuller hydrologic model is the one to trust more"
+  framing.
+- **Removed the "Where the bands come from" note** from both surfaces entirely (content now lives
+  in the repo's own Caveats section instead, per explicit user request - "it makes no sense here").
+- **Rewrote the web footer** to the user's exact requested wording, with a real link.
+- **Dashboard auto-publish now also maintains a dated archive** (`archive/<YYYY-MM-DD>/`, one
+  snapshot per calendar day - not per 30-minute cycle - overwritten if called again the same day) of
+  the full page plus every image it references (not just the HTML - an archived page's own relative
+  image links would otherwise silently point at whatever today's images happen to be), pruned past
+  `ARCHIVE_RETENTION_DAYS=60` ("a full storm's worth," per explicit user request, these named storms
+  running 1-3 weeks), with a "Previous forecasts" links list spliced into the live page. `scrub_
+  dashboard_history.py`'s own default retention raised to match.
+- **Custom domain**: `jesup.wooleys.us` configured via a `CNAME` file plus the GitHub Pages API
+  (`cname` field) - DNS itself was already pointed there by the user; this just told GitHub Pages
+  to serve it and verify/certificate the domain.

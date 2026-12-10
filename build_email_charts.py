@@ -1,4 +1,4 @@
-"""Static PNG renderings of the dashboard's three charts (Compare/NWS/Personal 2.0), for the
+"""Static PNG renderings of the dashboard's three charts (Compare/NWS/Wooley model), for the
 emailed report - none of fan_chart_artifact.html's actual charts can appear in an email, since
 they're built by client-side JavaScript and virtually no email client executes JS. Plain Pillow,
 same Barlow/Barlow Condensed fonts and Eastern-midnight-aligned x-axis approach already used by
@@ -44,7 +44,7 @@ PAPER = (255, 255, 255)
 # Categorical slots 1 (blue) and 2 (orange) from the dataviz skill's validated default palette -
 # this exact pair is part of its documented "first three slots validate all-pairs" subset (worst
 # pair CVD deltaE 9.2 light / 9.4 dark, normal-vision 24.0 light / 20.9 dark - both clear of the
-# CVD warn band), so NWS and Personal 2.0 stay distinguishable for colorblind readers wherever
+# CVD warn band), so NWS and Wooley model stay distinguishable for colorblind readers wherever
 # they appear together (the Compare chart) as well as individually. Previously navy/purple, which
 # was never validated and relies more on hue alone. Bands are no longer separate pre-mixed colors -
 # draw_chart derives them from each series' own line_color at a fixed alpha (see BAND_OUTER_ALPHA/
@@ -329,7 +329,7 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
     (up, blue) or less (down, orange) rain than the matched historical analog that day. Drawn after
     the main lines, before the storm-peak reference lines.
 
-    storm_peaks/extra_items: when provided (the Jesup-level NWS/Personal 2.0/Compare charts, NOT
+    storm_peaks/extra_items: when provided (the Jesup-level NWS/Wooley model/Compare charts, NOT
     the Harney/Monroe correction charts, which plot a different axis these don't belong on), draws
     the same historical-storm-peak and (personal variant only) property-threshold reference lines
     as the social card, using the identical shared logic in chart_markers.py - including expanding
@@ -445,7 +445,7 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
             else:
                 d.line(line, fill=s['line_color'], width=4 * SCALE, joint='curve')
         # mark each series' own earliest point (its "now"/reference anchor) - a series' own
-        # anchor can sit slightly before days_ahead=0 (e.g. Personal 2.0's own reference bin lags
+        # anchor can sit slightly before days_ahead=0 (e.g. Wooley model's own reference bin lags
         # live "now" slightly), so this is per-series, not one single shared "observed" dot.
         # Opt out with anchor_dot=False for a series that picks up exactly where another one
         # left off (see draw_chart's own docstring) - a second dot stacked on the first would
@@ -669,7 +669,7 @@ def main():
     # formula instead of a real reading (build_fan_chart_data.py/build_trend_charts.jesup_with_
     # fallback) - draw_chart already colors that one point's anchor dot differently (data-driven,
     # via the point's own 'estimated' flag); this adds the explanatory legend note wherever that
-    # dot actually appears. Personal 2.0's own series doesn't carry this flag (its own anchor is a
+    # dot actually appears. Wooley model's own series doesn't carry this flag (its own anchor is a
     # model output, not the raw Jesup reading) even though it inherits the same corrected bias.
     jesup_estimated_legend = (
         [{'line_color': ESTIMATED_COLOR, 'label': 'Current reading estimated (gauge offline, Harney+Monroe formula)'}]
@@ -685,12 +685,12 @@ def main():
         draw_chart(os.path.join(DASHBOARD_DIR, f'chart_nws{suffix}.png'), 'NWS-based forecast',
                    [{'points': nws_series, 'line_color': NWS_LINE, 'band': True, 'label': 'NWS median'}],
                    anchor_eastern, storm_peaks=storm_peaks, extra_items=extra, legend_extra=jesup_estimated_legend)
-        draw_chart(os.path.join(DASHBOARD_DIR, f'chart_p2{suffix}.png'), 'Personal 2.0',
-                   [{'points': p2_series, 'line_color': P2_LINE, 'band': True, 'label': 'Personal 2.0 median'}],
+        draw_chart(os.path.join(DASHBOARD_DIR, f'chart_p2{suffix}.png'), 'Wooley model',
+                   [{'points': p2_series, 'line_color': P2_LINE, 'band': True, 'label': 'Wooley model median'}],
                    anchor_eastern, storm_peaks=storm_peaks, extra_items=extra)
         draw_chart(os.path.join(DASHBOARD_DIR, f'chart_compare{suffix}.png'), 'Compare the two forecasts',
                    [{'points': nws_series, 'line_color': NWS_LINE, 'band': True, 'label': 'NWS'},
-                    {'points': p2_series, 'line_color': P2_LINE, 'band': True, 'label': 'Personal 2.0'}],
+                    {'points': p2_series, 'line_color': P2_LINE, 'band': True, 'label': 'Wooley model'}],
                    anchor_eastern, storm_peaks=storm_peaks, extra_items=extra, legend_extra=jesup_estimated_legend)
 
 if __name__ == '__main__':

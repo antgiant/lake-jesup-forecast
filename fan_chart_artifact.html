@@ -2,8 +2,8 @@
 <style>
 :root{
   --surface:#f6f8fb; --surface-raised:#ffffff; --ink-primary:#131d2e; --ink-secondary:#4c5a70;
-  --ink-muted:#8793a6; --border:#d8e0ea; --accent-line:#1f4e8c;
-  --accent-line-alt:#7a5296;
+  --ink-muted:#8793a6; --border:#d8e0ea; --accent-line:#2a78d6;
+  --accent-line-alt:#eb6834;
   --band-05:#e4edfa; --band-25:#c3d8f2; --band-50:#9dbfe8; --observed:#131d2e;
   --good:#1f7a52; --warn:#9a6b12; --crit:#b3261e;
   /* System fonts only (no Google Fonts fetch) so this file renders identically with zero
@@ -17,13 +17,14 @@
   :root:not([data-theme="light"]){
     --surface:#0b1220; --surface-raised:#111b30; --ink-primary:#e9eef7; --ink-secondary:#a9b5c9;
     --ink-muted:#6c7890; --border:#223150; --accent-line:#7fb0ec;
-    --accent-line-alt:#c79fe0;
+    --accent-line-alt:#f0975f;
     --band-05:#15223d; --band-25:#1c3a63; --band-50:#234e84; --observed:#eaf0fb;
   }
 }
 :root[data-theme="dark"]{
   --surface:#0b1220; --surface-raised:#111b30; --ink-primary:#e9eef7; --ink-secondary:#a9b5c9;
   --ink-muted:#6c7890; --border:#223150; --accent-line:#7fb0ec;
+  --accent-line-alt:#f0975f;
   --band-05:#15223d; --band-25:#1c3a63; --band-50:#234e84; --observed:#eaf0fb;
 }
 *{box-sizing:border-box;}
@@ -66,8 +67,9 @@ svg{display:block; width:100%; height:auto; font-family:var(--font-body);}
 .axis-label{fill:var(--ink-muted); font-size:11px;}
 .axis-label-sub{fill:var(--ink-muted); font-size:9.5px; opacity:0.75;}
 .gridline{stroke:var(--border); stroke-width:1;}
-.storm-peak-line{stroke:var(--ink-muted); stroke-width:1; stroke-dasharray:4 3; opacity:0.55;}
-.storm-peak-label{fill:var(--ink-muted); font-size:10px; opacity:0.85;}
+.storm-peak-line{stroke:#0b0b0b; stroke-width:1; stroke-dasharray:4 3; opacity:0.55;}
+.storm-peak-tag{fill:#0b0b0b;}
+.storm-peak-label{fill:#fff; font-size:10.5px; font-weight:600; text-anchor:middle; dominant-baseline:middle;}
 .divider-line{stroke:var(--ink-muted); stroke-width:1; stroke-dasharray:3 4;}
 .divider-label{fill:var(--ink-muted); font-size:10.5px; letter-spacing:0.03em;}
 .slider-line{stroke:var(--ink-primary); stroke-width:2;}
@@ -120,11 +122,20 @@ footer{margin-top:2.5rem; font-size:0.78rem; color:var(--ink-muted); line-height
   <div class="stat-row" id="statRow"></div>
 
   <div class="chart-card">
+    <h2>Share this forecast</h2>
+    <p class="chart-sub">The Wooley model's own forecast, in share-card form. Regenerated alongside
+      this page from the same live snapshot &mdash; see
+      <a href="https://github.com/antgiant/lake-jesup-forecast">the model's own repo</a>.</p>
+    <img src="social_graphic.png" alt="Lake Jesup Wooley model forecast share card"
+         style="width:100%; max-width:480px; display:block; margin:0 auto; border:1px solid var(--border);">
+  </div>
+
+  <div class="chart-card">
     <h2>Compare the two forecasts</h2>
     <p class="chart-sub">Drag the line (mouse or touch) to see what each method alone says at any
       point in time. It starts where NOAA/NWS's own forecast currently ends &mdash; to its left is
-      always NWS's guidance, to its right <b style="color:var(--accent-line-alt)">Personal 2.0</b>, this
-      project's own independent model, completing the forecast past where NWS's own guidance ends.</p>
+      always NWS's guidance, to its right <b style="color:var(--accent-line-alt)">the Wooley model</b>,
+      this project's own independent model, completing the forecast past where NWS's own guidance ends.</p>
     <p class="readout" id="compareReadout"></p>
     <div class="chart-wrap">
       <svg id="chartCompare" width="920" height="420" viewBox="0 0 920 420" preserveAspectRatio="xMidYMid meet" style="aspect-ratio:920/420"></svg>
@@ -143,7 +154,7 @@ footer{margin-top:2.5rem; font-size:0.78rem; color:var(--ink-muted); line-height
       <div class="legend" id="legendNws"></div>
     </div>
     <div class="chart-card">
-      <h2>Personal 2.0</h2>
+      <h2>Wooley model</h2>
       <p class="chart-sub" id="p2Summary"></p>
       <div class="chart-wrap">
         <svg id="chartP2" width="560" height="380" viewBox="0 0 560 380" preserveAspectRatio="xMidYMid meet" style="aspect-ratio:560/380"></svg>
@@ -160,40 +171,74 @@ footer{margin-top:2.5rem; font-size:0.78rem; color:var(--ink-muted); line-height
       chart</b> is NOAA/NWS's own deterministic forecast for Lake Harney and Lake Monroe, translated
       to Jesup &mdash; the most authoritative near-term guidance available, issued every 6 hours, for
       about 5 days out.</p>
-      <p>The <b style="color:var(--accent-line-alt)">Personal 2.0 chart</b> is this project's own,
+      <p>The <b style="color:var(--accent-line-alt)">Wooley model chart</b> is this project's own,
       entirely independent 6-hourly model (rainfall + staged Wekiva River + chain-propagated ocean
       surge), extending to 8 days since NWS's own river forecast doesn't reach that far, and
-      completing the compare chart above past where NWS's guidance ends. (Its forecast horizon
-      stops at 8 days on purpose &mdash; that's where real rainfall forecast data runs out; beyond
-      that the error grows too fast to be worth showing.) Where the two disagree, that's real
-      information, not a rendering issue &mdash; NWS's fuller hydrologic model is the one to trust
-      more for the near term.</p>
+      completing the compare chart above past where NWS's guidance ends. Across 6 named historical
+      floods it has been more accurate on average than the NWS-translated forecast &mdash; mean
+      error 2.03in vs 3.87in, winning head-to-head on 32 of 42 forecasts compared &mdash; see
+      <a href="https://github.com/antgiant/lake-jesup-forecast">the model's own repo</a> for the
+      full methodology and validation. Where the two disagree, that's real information, not a
+      rendering issue.</p>
     </div>
     <div class="note">
       <h3>Time resolution</h3>
       <p>NWS's river forecast is genuinely <b>6-hourly</b> for about the first
       <span id="nwsHorizonNote">5</span> days, the finest grain their own real-time hydrologic model
-      offers. Personal 2.0 matches that 6-hourly cadence for its full 8-day horizon, built from
-      USGS's instantaneous (not daily-mean) gauge data &mdash; so neither chart here ever reports
-      false sub-daily precision it can't back up.</p>
-    </div>
-    <div class="note">
-      <h3>Where the bands come from</h3>
-      <p>Each percentile band width is this project's own out-of-sample error at that much lead time
-      (<code>per_horizon_rmse_personal2.json</code>), measured against 2022 held out from training,
-      then converted to percentiles assuming a normal error distribution. It is <b>not</b> NOAA's
-      HEFS ensemble (no public numeric feed exists for that; see the project notes for how to read
-      it off their chart images manually) &mdash; NWS's own chart above borrows this same curve for
-      its band, since no equivalent number exists for their forecast specifically.</p>
+      offers. The Wooley model matches that 6-hourly cadence for its full 8-day horizon, built from
+      USGS's instantaneous (not daily-mean) gauge data.</p>
     </div>
   </div>
 
   <div class="chart-card">
-    <h2>Share this forecast</h2>
-    <p class="chart-sub">A compact, phone-friendly version of the NWS-based forecast above, sized
-      for social media. Regenerated alongside this page from the same live snapshot &mdash; see
-      <code>build_everything.py</code>.</p>
-    <img src="social_graphic.png" alt="Lake Jesup NWS forecast share card"
+    <h2>How NWS corrected itself this cycle</h2>
+    <p class="chart-sub">Lake Harney and Lake Monroe are NWS's own raw gauge forecasts, straight from
+      NOAA - before any translation or bias correction this project applies. Comparing the previous
+      cycle's forecast against what actually happened, and against the brand-new forecast, shows
+      where NWS was right or wrong last cycle and how much (or little) it adjusted in response.</p>
+    <img src="harney_correction.png" alt="Harney: previous forecast vs actual vs new forecast" style="width:100%;display:block;margin-bottom:12px;border:1px solid var(--border);border-radius:10px;">
+    <img src="monroe_correction.png" alt="Monroe: previous forecast vs actual vs new forecast" style="width:100%;display:block;margin-bottom:12px;border:1px solid var(--border);border-radius:10px;">
+  </div>
+  <div class="chart-card">
+    <h2>How the Wooley model fared against reality this cycle</h2>
+    <p class="chart-sub">The Wooley model's own Jesup-level forecast from last cycle, real Jesup
+      levels since then, and the brand-new forecast - the same before/after comparison as the
+      Harney/Monroe charts above, but for this project's own independent model rather than NWS's
+      raw gauge forecasts.</p>
+    <img src="personal2_correction.png" alt="Wooley model: previous forecast vs actual vs new forecast" style="width:100%;display:block;margin-bottom:12px;border:1px solid var(--border);border-radius:10px;">
+  </div>
+  <div class="chart-card">
+    <h2>Rate of change (smoothed)</h2>
+    <p class="chart-sub">Each line averages at least 3 consecutive raw readings to cut through
+      normal sensor noise, without resampling into a coarser time window - every point stays at the
+      source's own native resolution.</p>
+    <img src="harney_rate.png" alt="Harney rate of change" style="width:100%;display:block;margin-bottom:12px;border:1px solid var(--border);border-radius:10px;">
+    <img src="jesup_rate.png" alt="Jesup rate of change" style="width:100%;display:block;margin-bottom:12px;border:1px solid var(--border);border-radius:10px;">
+    <img src="monroe_rate.png" alt="Monroe rate of change" style="width:100%;display:block;margin-bottom:12px;border:1px solid var(--border);border-radius:10px;">
+    <img src="rate_combined.png" alt="All three lakes rate of change" style="width:100%;display:block;margin-bottom:12px;border:1px solid var(--border);border-radius:10px;">
+  </div>
+  <div class="chart-card">
+    <h2>Lake levels, past 7 days</h2>
+    <img src="harney_height_7d.png" alt="Harney level, past 7 days" style="width:100%;display:block;margin-bottom:12px;border:1px solid var(--border);border-radius:10px;">
+    <img src="jesup_height_7d.png" alt="Jesup level, past 7 days" style="width:100%;display:block;margin-bottom:12px;border:1px solid var(--border);border-radius:10px;">
+    <img src="monroe_height_7d.png" alt="Monroe level, past 7 days" style="width:100%;display:block;margin-bottom:12px;border:1px solid var(--border);border-radius:10px;">
+  </div>
+  <div class="chart-card">
+    <h2>Jeffrey Blair Abbott Predictor</h2>
+    <p class="chart-sub">Jesup's current rate of rise has matched the initial rise of a named
+      historical storm in the last 30 days. This finds the closest historical analog (by level, rate
+      of rise, and trailing rainfall), height-shifts it to line up with today's real level, and
+      projects the next 7 days as that analog adjusted for the difference between the rain it
+      actually saw and the rain forecast now. A rough analog tool, not a model - a genuine
+      cross-check worth a skeptical read, not a replacement for the forecasts above.</p>
+    <img src="jeffrey_predictor.png" alt="Jeffrey Blair Abbott Predictor" style="width:100%;display:block;border:1px solid var(--border);border-radius:10px;">
+  </div>
+
+  <div class="chart-card">
+    <h2>NWS version, for comparison</h2>
+    <p class="chart-sub">The same share card, forced to NWS's own forecast instead of the Wooley
+      model shown by default above.</p>
+    <img src="social_graphic_nws.png" alt="Lake Jesup NWS forecast share card"
          style="width:100%; max-width:480px; display:block; margin:0 auto; border:1px solid var(--border);">
   </div>
 
@@ -205,6 +250,10 @@ footer{margin-top:2.5rem; font-size:0.78rem; color:var(--ink-muted); line-height
       </table>
     </div>
   </details>
+
+  <!-- PREVIOUS_FORECASTS: replaced in place by publish_dashboard() (email_social_card.py) with a
+       list of links to archive/<date>/index.html snapshots still within the retention window. -->
+  <div id="previousForecasts"></div>
 
   <footer id="footer"></footer>
 </div>
@@ -1250,13 +1299,9 @@ document.getElementById('statRow').innerHTML = stats.map(s=>
 document.getElementById('nwsSummary').textContent =
   `NOAA/NWS's own hydrologic model projects a peak of ${nwsPeak.median.toFixed(2)} ft around ` +
   `${fmtDateWeekday(nwsPeak.date)}, within the window it currently covers.`;
-const p2AnchorLagDays = -p2Series[0].days_ahead;
 document.getElementById('p2Summary').textContent =
-  `Personal 2.0, this project's independent model (no NWS input), projects a peak of ${p2Peak.median.toFixed(2)} ft ` +
-  `around ${fmtDateWeekday(p2Peak.date)} — real but modest skill, ` +
-  `a cross-check rather than a replacement for NWS, and the one that completes the picture past where NWS's own ` +
-  `guidance ends. Its own starting point, below, sits about ${p2AnchorLagDays.toFixed(2)} days behind the live ` +
-  `reading above (USGS's instantaneous feed needs a short window to finalize).`;
+  `The Wooley model, this project's independent model (no NWS input), projects a peak of ${p2Peak.median.toFixed(2)} ft ` +
+  `around ${fmtDateWeekday(p2Peak.date)}.`;
 
 // ---------------------------------------------------------------------------
 // Shared chart-building helpers
@@ -1265,7 +1310,7 @@ function buildScales(pointLists, W, H, M){
   const all = [].concat(...pointLists);
   // minDays always includes 0 ("now") even if every point is at a positive offset, so "now"
   // stays a stable reference line; it can go negative when a series' own reference bin (e.g.
-  // Personal 2.0's USGS instantaneous-feed baseline) is slightly in the past relative to live "now".
+  // Wooley model's USGS instantaneous-feed baseline) is slightly in the past relative to live "now".
   const minDays = Math.min(0, ...all.map(p=>p.days_ahead));
   const maxDays = Math.max(...all.map(p=>p.days_ahead));
   const vals = all.flatMap(p=>[p.p05,p.p95,p.median].filter(v=>v!==undefined));
@@ -1308,13 +1353,37 @@ function drawAxes(svg, s){
 // this particular chart is currently plotting (never used to force the scale wider). Drawn
 // LAST, on top of the series paths/bands, so the dashed line and label stay legible rather than
 // sitting underneath the percentile fill.
+function ftIn(v){
+  const totalIn = Math.round(v*12);
+  const f = Math.floor(totalIn/12), i = totalIn - f*12;
+  return `${f} FT ${i} IN`;
+}
+// Black rounded-box, white centered label - matches the email/social-card PNG charts' own storm-
+// peak tag style exactly (build_email_charts.py's in_range_markers/tag drawing), per explicit user
+// request that the two surfaces read as the same visual language rather than two different ones.
 function drawStormPeaks(svg, s){
-  (DATA.storm_peaks || []).forEach(sp=>{
-    if(sp.value < s.yMin || sp.value > s.yMax) return;
+  const plotL = s.M.left, plotR = s.W - s.M.right, plotT = s.M.top, plotB = s.M.top + s.plotH;
+  const inRange = (DATA.storm_peaks || []).filter(sp => sp.value >= s.yMin && sp.value <= s.yMax)
+    .sort((a,b) => b.value - a.value); // highest first, so stacking order matches the PNG's own
+  const padX = 10, tagH = 20, gap = 3;
+  let nextTop = plotT;
+  inRange.forEach(sp=>{
     const y = s.y(sp.value);
-    svg.appendChild(el('line',{class:'storm-peak-line', x1:s.M.left, x2:s.W-s.M.right, y1:y, y2:y}));
-    const lbl = el('text',{class:'storm-peak-label', x:s.W-s.M.right-4, y:y-4, 'text-anchor':'end'});
-    lbl.textContent = `${sp.label} — ${sp.value.toFixed(2)} ft`;
+    svg.appendChild(el('line',{class:'storm-peak-line', x1:plotL, x2:plotR, y1:y, y2:y}));
+    const label = `${sp.label} · ${ftIn(sp.value)}`;
+    const probe = el('text',{class:'storm-peak-label', x:0, y:0});
+    probe.textContent = label;
+    svg.appendChild(probe);
+    const tw = probe.getComputedTextLength();
+    svg.removeChild(probe);
+    const tagW = tw + padX*2;
+    let tagY = Math.max(y - tagH, nextTop);
+    tagY = Math.min(tagY, plotB - tagH);
+    nextTop = tagY + tagH + gap;
+    const tagX = plotR - tagW;
+    svg.appendChild(el('rect',{class:'storm-peak-tag', x:tagX, y:tagY, width:tagW, height:tagH, rx:4}));
+    const lbl = el('text',{class:'storm-peak-label', x:tagX+tagW/2, y:tagY+tagH/2+1});
+    lbl.textContent = label;
     svg.appendChild(lbl);
   });
 }
@@ -1366,7 +1435,7 @@ function attachHover(svg, hitArea, points, tooltipEl, s, methodLabel){
 }
 
 // ---------------------------------------------------------------------------
-// Single-series chart (used for both the NWS-only and Personal 2.0-only cards)
+// Single-series chart (used for both the NWS-only and Wooley model-only cards)
 // ---------------------------------------------------------------------------
 function renderSingleChart(svgId, tooltipId, legendId, points, colorVar, label){
   const svg = document.getElementById(svgId);
@@ -1396,7 +1465,7 @@ function renderSingleChart(svgId, tooltipId, legendId, points, colorVar, label){
   `;
 }
 renderSingleChart('chartNws', 'tooltipNws', 'legendNws', nwsSeries, '--accent-line', 'NWS-based');
-renderSingleChart('chartP2', 'tooltipP2', 'legendP2', p2Series, '--accent-line-alt', 'Personal 2.0');
+renderSingleChart('chartP2', 'tooltipP2', 'legendP2', p2Series, '--accent-line-alt', 'Wooley model');
 
 // ---------------------------------------------------------------------------
 // Compare chart: both series drawn full-length, each clipped to one side of a
@@ -1452,7 +1521,7 @@ renderSingleChart('chartP2', 'tooltipP2', 'legendP2', p2Series, '--accent-line-a
     let txt = `At ${dayLabel}: `;
     txt += nwsV!==null ? `NWS ${nwsV.toFixed(2)} ft` : `NWS has no forecast here`;
     txt += '  ·  ';
-    txt += p2V!==null ? `Personal 2.0 ${p2V.toFixed(2)} ft` : `Personal 2.0 has no forecast here`;
+    txt += p2V!==null ? `Wooley model ${p2V.toFixed(2)} ft` : `Wooley model has no forecast here`;
     if(nwsV!==null && p2V!==null) txt += `  ·  Δ ${(p2V-nwsV)>=0?'+':''}${(p2V-nwsV).toFixed(2)} ft`;
     readoutEl.textContent = txt;
   }
@@ -1515,7 +1584,7 @@ renderSingleChart('chartP2', 'tooltipP2', 'legendP2', p2Series, '--accent-line-a
     <div class="item"><span class="swatch" style="background:var(--band-05)"></span>5&ndash;95% likely</div>
     <div class="item"><span class="swatch" style="background:var(--band-25)"></span>25&ndash;75% likely</div>
     <div class="item"><span class="line" style="background:var(--accent-line)"></span>NWS-based median</div>
-    <div class="item"><span class="line" style="background:var(--accent-line-alt)"></span>Personal 2.0 median</div>
+    <div class="item"><span class="line" style="background:var(--accent-line-alt)"></span>Wooley model median</div>
     <div class="item">&#8596; drag the line to compare</div>
   `;
 })();
@@ -1527,7 +1596,7 @@ const tableRows = [...allPoints.filter(p=>p.source!=='personal2'),
 const tbl = document.getElementById('dataTable');
 let thead = '<thead><tr><th>Date</th><th>Days out</th><th>Method</th><th>5%</th><th>25%</th><th>Median</th><th>75%</th><th>95%</th><th>Harney (NAVD88)</th><th>Monroe (NAVD88)</th></tr></thead>';
 let rows = tableRows.map(p=>{
-  const m = p.source==='personal2'?'Personal 2.0':(p.source==='observed'?'observed':'NWS');
+  const m = p.source==='personal2'?'Wooley model':(p.source==='observed'?'observed':'NWS');
   const f = v => v===undefined?'&ndash;':v.toFixed(2);
   return `<tr><td>${fmtDate(p.date)}</td><td>${p.days_ahead.toFixed(1)}</td><td>${m}</td>` +
     `<td>${f(p.p05)}</td><td>${f(p.p25)}</td><td>${f(p.median)}</td><td>${f(p.p75)}</td><td>${f(p.p95)}</td>` +
@@ -1536,9 +1605,8 @@ let rows = tableRows.map(p=>{
 tbl.innerHTML = tbl.querySelector('caption').outerHTML + thead + '<tbody>'+rows+'</tbody>';
 
 document.getElementById('footer').innerHTML =
-  `Independent research tool, not an official NOAA/NWS/SJRWMD product. Bands are this project's own ` +
-  `empirical out-of-sample error (see <code>per_horizon_rmse.py</code>), not NOAA's HEFS ensemble. ` +
-  `Storm-conditions error can run wider for fast-moving systems and for storms with hyper-local rain ` +
-  `concentration (e.g. Milton, 2024) that point rain gauges sample poorly &mdash; see the project notes ` +
-  `for the full caveats.`;
+  `Independent research tool, not an official NOAA/NWS/SJRWMD product. Storm-conditions error can ` +
+  `run wider for fast-moving systems and for storms with hyper-local rain concentration (e.g. ` +
+  `Milton, 2024) that point rain gauges sample poorly &mdash; see the ` +
+  `<a href="https://github.com/antgiant/lake-jesup-forecast#caveats">project notes</a> for the full caveats.`;
 </script>
