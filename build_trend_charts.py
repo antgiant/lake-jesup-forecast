@@ -18,10 +18,14 @@ Usage: python build_trend_charts.py (no args; reads nothing, writes harney_heigh
 monroe_height_7d.png / jesup_height_7d.png / harney_rate.png / monroe_rate.png / jesup_rate.png /
 rate_combined.png; cache state now lives under cache/ via data_store.py)
 """
-import datetime, math
+import datetime, math, os
 import build_email_charts as bec
 import chart_markers as cm
 import data_store as ds
+
+# This step's output lives in the sibling dashboard/ checkout, not this forecast/ repo - anchored
+# to this script's own location.
+DASHBOARD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'dashboard')
 
 # label, color (dataviz skill's validated categorical slots 1/2/3 - the only three that validate
 # all-pairs in both light/dark, per references/palette.md - blue/orange already used for NWS/P2
@@ -276,7 +280,7 @@ def main():
         else:
             height_series = [{'points': to_height_points(series_by_lake[lake], now_utc), 'line_color': color,
                                'band': False, 'label': f'{label} level'}]
-        bec.draw_chart(f'{lake}_height_7d.png', f'{label}: level, past 7 days', height_series,
+        bec.draw_chart(os.path.join(DASHBOARD_DIR, f'{lake}_height_7d.png'), f'{label}: level, past 7 days', height_series,
                         anchor_eastern, show_backward_ticks=True)
 
     rate_pts_by_lake = {
@@ -293,10 +297,10 @@ def main():
         return s
 
     for lake, (label, color) in LAKES.items():
-        draw_rate_chart(f'{lake}_rate.png', f'{label}: rate of change, past 7 days (smoothed)',
+        draw_rate_chart(os.path.join(DASHBOARD_DIR, f'{lake}_rate.png'), f'{label}: rate of change, past 7 days (smoothed)',
                          [rate_series_dict(lake, f'{label} rate of change', color)], anchor_eastern)
 
-    draw_rate_chart('rate_combined.png', 'Rate of change, past 7 days (smoothed) — all three lakes',
+    draw_rate_chart(os.path.join(DASHBOARD_DIR, 'rate_combined.png'), 'Rate of change, past 7 days (smoothed) — all three lakes',
                      [rate_series_dict(lake, label, color) for lake, (label, color) in LAKES.items()],
                      anchor_eastern)
 

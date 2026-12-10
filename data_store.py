@@ -22,7 +22,11 @@ import csv, datetime, json, math, os, re, struct, urllib.error, urllib.parse, ur
 import live_series_cache as lsc
 import hefs_parse
 
-CACHE_DIR = 'cache'
+# Anchored one directory up from this file (not a bare relative path) so the cache always resolves
+# to the same place - the private parent checkout's own cache/ - regardless of which directory a
+# script importing this module happens to be invoked from (this module now lives inside the
+# forecast/ submodule, run from a parent checkout that also has a sibling dashboard/ submodule).
+CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cache')
 SERIES_DIR = os.path.join(CACHE_DIR, 'series')
 ONCE_DIR = os.path.join(CACHE_DIR, 'once')
 HEFS_DIR = os.path.join(CACHE_DIR, 'hefs')
@@ -709,9 +713,11 @@ def prune_hefs_archive(lid, keep_isos):
 # the same discipline every other live series in this module already follows. The static files
 # remain as a bootstrap seed, not an ongoing dependency.
 # ---------------------------------------------------------------------------
+_SEED_DIR = os.path.dirname(os.path.abspath(__file__))
+
 def _seed_from_csv(column):
     seed = {}
-    with open('jesup_harney_merged.csv', newline='') as f:
+    with open(os.path.join(_SEED_DIR, 'jesup_harney_merged.csv'), newline='') as f:
         for row in csv.DictReader(f):
             if row[column]:
                 seed[datetime.date.fromisoformat(row['date'])] = float(row[column])
@@ -792,7 +798,7 @@ def monroe_daily():
     the file's last date, same fix as harney_daily()/jesup_harney_daily() above. Added originally
     for build_jeffrey_predictor.py's curve-matching."""
     def fetch(start):
-        seed = {d: v - MONROE_NAVD88_OFFSET for d, v in _load_dv_simple('monroe_dv.rdb').items() if d >= start}
+        seed = {d: v - MONROE_NAVD88_OFFSET for d, v in _load_dv_simple(os.path.join(_SEED_DIR, 'monroe_dv.rdb')).items() if d >= start}
         live = _fetch_usgs_dv('02234500', '00065', max(start, max(seed, default=start)))
         seed.update({d: v - MONROE_NAVD88_OFFSET for d, v in live.items()})
         return seed

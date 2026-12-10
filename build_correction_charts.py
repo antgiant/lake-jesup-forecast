@@ -24,6 +24,10 @@ harney_correction.png / monroe_correction.png / personal2_correction.png + updat
 nws_forecast_history.json / p2_forecast_history.json)
 """
 import json, datetime, os
+
+# This step's input/output all live in the sibling dashboard/ checkout, not this forecast/ repo -
+# anchored to this script's own location.
+DASHBOARD_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'dashboard')
 from PIL import Image, ImageDraw
 import predict_jesup_crest as p
 import build_email_charts as bec
@@ -360,14 +364,14 @@ def build_p2_correction_chart(data):
         print("Personal 2.0's reference bin unchanged since last saved history - nothing new to compare.")
         return False
     actual = p.fetch_jesup_series(parse_dt(hist['reference']))
-    wrote = build_chart('personal2', 'personal2_correction.png', hist['reference'], hist['points'],
+    wrote = build_chart('personal2', os.path.join(DASHBOARD_DIR, 'personal2_correction.png'), hist['reference'], hist['points'],
                          p2_reference, new_points, actual, new_line_color=bec.P2_LINE,
                          title_label='Personal 2.0')
     save_p2_history(p2_reference, new_points)
     return wrote
 
 def main():
-    data = json.load(open('fan_chart_data.json'))
+    data = json.load(open(os.path.join(DASHBOARD_DIR, 'fan_chart_data.json')))
     issued_h = data['nws_issued_harney']
     issued_m = data['nws_issued_monroe']
     nws_pts = [pt for pt in data['points'] if pt['source'] == 'nws']
@@ -425,14 +429,14 @@ def main():
         harney_actual_navd88 = fetch_actual_series('02234000', p.HARNEY_NAVD88_OFFSET,
                                                     parse_dt(hist['harney']['issued']) - OVERLAY_LOOKBACK)
         try:
-            wrote_h = render_png_overlay('harney', 'harney_correction.png', hist['harney']['issued'],
+            wrote_h = render_png_overlay('harney', os.path.join(DASHBOARD_DIR, 'harney_correction.png'), hist['harney']['issued'],
                                           harney_png, harney_actual_navd88)
         except Exception as e:
             print(f'  harney PNG overlay failed ({e}) - falling back to the generated chart')
     if not wrote_h:
         harney_actual = fetch_actual_series('02234000', p.HARNEY_NAVD88_OFFSET, parse_dt(hist['harney']['issued']))
         harney_prev_points = ensure_band('harney', hist['harney']['points'], hist['harney']['issued'])
-        wrote_h = build_chart('harney', 'harney_correction.png', hist['harney']['issued'], harney_prev_points,
+        wrote_h = build_chart('harney', os.path.join(DASHBOARD_DIR, 'harney_correction.png'), hist['harney']['issued'], harney_prev_points,
                                issued_h, harney_new_points, harney_actual)
 
     wrote_m = False
@@ -441,14 +445,14 @@ def main():
         monroe_actual_navd88 = fetch_actual_series('02234500', p.MONROE_NAVD88_OFFSET,
                                                     parse_dt(hist['monroe']['issued']) - OVERLAY_LOOKBACK)
         try:
-            wrote_m = render_png_overlay('monroe', 'monroe_correction.png', hist['monroe']['issued'],
+            wrote_m = render_png_overlay('monroe', os.path.join(DASHBOARD_DIR, 'monroe_correction.png'), hist['monroe']['issued'],
                                           monroe_png, monroe_actual_navd88)
         except Exception as e:
             print(f'  monroe PNG overlay failed ({e}) - falling back to the generated chart')
     if not wrote_m:
         monroe_actual = fetch_actual_series('02234500', p.MONROE_NAVD88_OFFSET, parse_dt(hist['monroe']['issued']))
         monroe_prev_points = ensure_band('monroe', hist['monroe']['points'], hist['monroe']['issued'])
-        wrote_m = build_chart('monroe', 'monroe_correction.png', hist['monroe']['issued'], monroe_prev_points,
+        wrote_m = build_chart('monroe', os.path.join(DASHBOARD_DIR, 'monroe_correction.png'), hist['monroe']['issued'], monroe_prev_points,
                                issued_m, monroe_new_points, monroe_actual)
 
     save_history(harney_new_points, monroe_new_points, issued_h, issued_m)

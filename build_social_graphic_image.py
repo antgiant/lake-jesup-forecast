@@ -12,7 +12,11 @@ re-validating since the hex values are unchanged from the HTML version.
 Rendered at 2x internal resolution then downsampled (LANCZOS) for crisp text/lines on high-DPI
 phone screens.
 """
-import json, datetime, sys
+import json, datetime, os, sys
+
+# This step's input/output JSON and PNGs all live in the sibling dashboard/ checkout, not this
+# forecast/ repo - anchored to this script's own location.
+DASHBOARD_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'dashboard')
 from PIL import Image, ImageDraw, ImageFont
 import build_email_charts as bec
 import chart_markers as cm
@@ -34,7 +38,7 @@ _forced_model = sys.argv[1] if len(sys.argv) > 1 else 'personal2'
 assert _forced_model in ('nws', 'personal2'), f'unknown model {_forced_model!r}'
 _out_suffix = '' if _forced_model == 'personal2' else '_nws'
 
-data = json.load(open(f'social_graphic_data{_out_suffix}.json'))
+data = json.load(open(os.path.join(DASHBOARD_DIR, f'social_graphic_data{_out_suffix}.json')))
 points = data['points']
 # Live model selection (build_social_graphic_data.py) - per explicit user request, the forecast
 # source is re-evaluated every cycle against the CURRENT event's own real accuracy, not fixed to
@@ -574,8 +578,8 @@ def finish_and_save(img, d, extra_items, out_path):
     print(f'wrote {out_path}: {final.width}x{final.height}')
 
 img_public = img.copy()
-finish_and_save(img_public, ImageDraw.Draw(img_public), [], f'social_graphic{_out_suffix}.png')
+finish_and_save(img_public, ImageDraw.Draw(img_public), [], os.path.join(DASHBOARD_DIR, f'social_graphic{_out_suffix}.png'))
 img_personal = img.copy()
-finish_and_save(img_personal, ImageDraw.Draw(img_personal), PERSONAL_THRESHOLDS, f'social_graphic_personal{_out_suffix}.png')
+finish_and_save(img_personal, ImageDraw.Draw(img_personal), PERSONAL_THRESHOLDS, os.path.join(DASHBOARD_DIR, f'social_graphic_personal{_out_suffix}.png'))
 
 print(f'peak={peak["median"]:.3f}ft ({ft_in(peak["median"])}), observed={observed["median"]:.3f}ft ({ft_in(observed["median"])}), rise_remaining={rise_remaining:.3f}ft ({rise_val})')

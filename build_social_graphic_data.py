@@ -18,6 +18,10 @@ case. A 1 ft absolute ceiling is kept as an outer safety bound either way."""
 import json, datetime, os, sys
 import data_store as ds
 
+# Both the cross-step input (fan_chart_data.json) and this step's own output live in the sibling
+# dashboard/ checkout, not this forecast/ repo - anchored to this script's own location.
+DASHBOARD_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'dashboard')
+
 # Previous-forecast overlay - per explicit user request ("overlay the previous prediction over the
 # real data so it's clear how accurate they've been"), lets a viewer see at a glance how the
 # forecast issued last cycle compares to what actually happened since. Same persisted-history
@@ -219,7 +223,7 @@ if __name__ == '__main__':
     assert forced_model in ('nws', 'personal2'), f'unknown model {forced_model!r}'
     out_suffix = '' if forced_model == 'personal2' else '_nws'
 
-    data = json.load(open('fan_chart_data.json'))
+    data = json.load(open(os.path.join(DASHBOARD_DIR, 'fan_chart_data.json')))
     storm_peaks = data['storm_peaks']
 
     real_pts = real_trailing_points(data)
@@ -324,7 +328,7 @@ if __name__ == '__main__':
         'y_min': round(y_min, 2),
         'y_max': round(y_max, 2),
     }
-    out_path = f'social_graphic_data{out_suffix}.json'
+    out_path = os.path.join(DASHBOARD_DIR, f'social_graphic_data{out_suffix}.json')
     json.dump(out, open(out_path, 'w'), indent=1)
     print(f'wrote {out_path}: {len(points)} points, y-domain [{y_min:.2f}, {y_max:.2f}], '
           f'previous-forecast overlay: {len(previous_forecast)} points')

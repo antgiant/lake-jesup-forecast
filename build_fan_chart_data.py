@@ -1,8 +1,15 @@
-import json, datetime, time, urllib.error
+import json, datetime, os, time, urllib.error
 import predict_jesup_crest as p
 import predict_jesup_personal2 as p2
 import hefs_parse
 import data_store as ds
+
+# Anchored to this script's own location (not cwd) so it works regardless of invocation directory.
+# Reference data (translation_rmse_by_lag.json etc.) lives alongside this script, inside forecast/;
+# generated output (fan_chart_data.json) goes to the sibling dashboard/ checkout, never back into
+# forecast/ itself - see AGENTS.md's forecast/dashboard split for the full rationale.
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DASHBOARD_DIR = os.path.join(os.path.dirname(BASE_DIR), 'dashboard')
 
 def _retry(fn, attempts=3, delay=1.0):
     """Same retry-with-backoff convention used everywhere else live fetches happen in this
@@ -20,7 +27,7 @@ def _retry(fn, attempts=3, delay=1.0):
                 time.sleep(delay * (i + 1))
     raise last_exc
 
-translation_rmse_curve = {int(k): v for k, v in json.load(open('translation_rmse_by_lag.json')).items()}
+translation_rmse_curve = {int(k): v for k, v in json.load(open(os.path.join(BASE_DIR, 'translation_rmse_by_lag.json'))).items()}
 _translation_rmse_max_lag = max(translation_rmse_curve)
 def translation_rmse(days_ahead):
     """Lead-time-dependent translation-step error, NOT the flat global/unconditional RMSE
@@ -144,7 +151,7 @@ if _new_peaks:
     print('Auto-detected new storm peak(s):', _new_peaks)
     STORM_PEAKS.extend(_new_peaks)
 
-rmse_curve_p2 = {int(k): v for k, v in json.load(open('per_horizon_rmse_personal2.json')).items()}
+rmse_curve_p2 = {int(k): v for k, v in json.load(open(os.path.join(BASE_DIR, 'per_horizon_rmse_personal2.json'))).items()}
 _rmse_curve_max_step = max(rmse_curve_p2)  # self-adjusting - was hardcoded to 56, which would
                                             # have silently KeyError'd once the horizon was
                                             # truncated to 32 steps
@@ -373,7 +380,7 @@ out = {
     'points_p2_full': points_p2_full,
     'storm_peaks': STORM_PEAKS,
 }
-json.dump(out, open('fan_chart_data.json', 'w'), indent=1)
+json.dump(out, open(os.path.join(DASHBOARD_DIR, 'fan_chart_data.json'), 'w'), indent=1)
 print('wrote fan_chart_data.json,', len(points), 'points')
 peak = max(points, key=lambda r: r['median'])
 print(f"peak median: {peak['median']:.2f} ft at {peak['days_ahead']:.1f} days ahead ({peak['source']})")

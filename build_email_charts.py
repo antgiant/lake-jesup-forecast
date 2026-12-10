@@ -5,7 +5,11 @@ same Barlow/Barlow Condensed fonts and Eastern-midnight-aligned x-axis approach 
 build_social_graphic_image.py, styled to match the dashboard's own CSS tokens (not the social
 card's bulletin look) since this accompanies that card rather than replacing it.
 """
-import datetime, json, math
+import datetime, json, math, os
+
+# This step's input/output all live in the sibling dashboard/ checkout, not this forecast/ repo -
+# anchored to this script's own location.
+DASHBOARD_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'dashboard')
 from PIL import Image, ImageDraw, ImageFont
 import chart_markers as cm
 
@@ -653,7 +657,7 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
     print(f'wrote {out_path}')
 
 def main():
-    data = json.load(open('fan_chart_data.json'))
+    data = json.load(open(os.path.join(DASHBOARD_DIR, 'fan_chart_data.json')))
     anchor_eastern = to_eastern(datetime.datetime.fromisoformat(data['last_jesup_time']).astimezone(datetime.timezone.utc))
     all_points = data['points']
     nws_series = [p for p in all_points if p['source'] in ('observed', 'nws')]
@@ -678,13 +682,13 @@ def main():
     # only ever looks at storm_peaks, never the personal thresholds) so the two only ever differ in
     # which reference lines are drawn, not in axis scale.
     for suffix, extra in (('', None), ('_personal', cm.PERSONAL_THRESHOLDS)):
-        draw_chart(f'chart_nws{suffix}.png', 'NWS-based forecast',
+        draw_chart(os.path.join(DASHBOARD_DIR, f'chart_nws{suffix}.png'), 'NWS-based forecast',
                    [{'points': nws_series, 'line_color': NWS_LINE, 'band': True, 'label': 'NWS median'}],
                    anchor_eastern, storm_peaks=storm_peaks, extra_items=extra, legend_extra=jesup_estimated_legend)
-        draw_chart(f'chart_p2{suffix}.png', 'Personal 2.0',
+        draw_chart(os.path.join(DASHBOARD_DIR, f'chart_p2{suffix}.png'), 'Personal 2.0',
                    [{'points': p2_series, 'line_color': P2_LINE, 'band': True, 'label': 'Personal 2.0 median'}],
                    anchor_eastern, storm_peaks=storm_peaks, extra_items=extra)
-        draw_chart(f'chart_compare{suffix}.png', 'Compare the two forecasts',
+        draw_chart(os.path.join(DASHBOARD_DIR, f'chart_compare{suffix}.png'), 'Compare the two forecasts',
                    [{'points': nws_series, 'line_color': NWS_LINE, 'band': True, 'label': 'NWS'},
                     {'points': p2_series, 'line_color': P2_LINE, 'band': True, 'label': 'Personal 2.0'}],
                    anchor_eastern, storm_peaks=storm_peaks, extra_items=extra, legend_extra=jesup_estimated_legend)

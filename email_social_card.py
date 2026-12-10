@@ -38,6 +38,11 @@ NOTIFY_URL = _pec.NOTIFY_URL
 NOTIFY_TOKEN = _pec.NOTIFY_TOKEN
 PROJECT_DIR = _pec.PROJECT_DIR
 EMAIL_CONFIG_PATH = _pec.EMAIL_CONFIG_PATH
+# Where this script (and the rest of the pipeline's own code) actually lives - every pipeline step
+# below is invoked by its full path here, not a bare name relying on cwd, since each step's own
+# file I/O is independently anchored to its own location (see each script's own DASHBOARD_DIR) and
+# no longer depends on which directory it happened to be launched from.
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 # Personal vs. public: the only difference is whether social_graphic_personal.png (the user's own
 # property thresholds) is included - everything else in the email is identical either way.
 PERSONAL_RECIPIENTS = _pec.PERSONAL_RECIPIENTS
@@ -597,13 +602,19 @@ def main():
         return
 
     logging.info(f'new forecast detected (harney={harney_issued}, monroe={monroe_issued}) - regenerating card')
-    for step in ('build_fan_chart_data.py', 'build_correction_charts.py', 'build_trend_charts.py',
-                 'build_jeffrey_predictor.py', 'build_social_graphic_data.py',
-                 'build_social_graphic_image.py', 'build_email_charts.py'):
-        result = subprocess.run([sys.executable, step], cwd=PROJECT_DIR,
+    for step, args in (('build_fan_chart_data.py', []), ('build_correction_charts.py', []),
+                       ('build_trend_charts.py', []), ('build_jeffrey_predictor.py', []),
+                       ('build_social_graphic_data.py', []), ('build_social_graphic_image.py', []),
+                       ('build_email_charts.py', []),
+                       # NWS-forced secondary cards for the email's own end-of-message comparison
+                       # section (see build_report_html's end_card_html) - easy to miss since
+                       # build_everything.py runs these same two steps a second time with 'nws' but
+                       # this script's own step list didn't, until caught here.
+                       ('build_social_graphic_data.py', ['nws']), ('build_social_graphic_image.py', ['nws'])):
+        result = subprocess.run([sys.executable, os.path.join(SCRIPT_DIR, step)] + args,
                                  capture_output=True, text=True)
         if result.returncode != 0:
-            logging.error(f'{step} failed (exit {result.returncode}): {result.stderr[-2000:]}')
+            logging.error(f'{step} {" ".join(args)} failed (exit {result.returncode}): {result.stderr[-2000:]}')
             return  # don't email stale/partial data, and don't update state - retry next poll
 
     data = json.load(open(f'{PROJECT_DIR}\\fan_chart_data.json'))
