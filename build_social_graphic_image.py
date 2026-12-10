@@ -205,8 +205,15 @@ INK = (11, 11, 11)
 MUTED = (90, 89, 84)
 RULE = (215, 210, 199)
 PAPER = (252, 252, 251)
-BAND_OUTER = (183, 211, 246)
-BAND_INNER = (85, 152, 231)
+# Real bug, same class as the median-line/peak-label fix above: these were a single hardcoded blue
+# pair regardless of active_model, so a Wooley-model-forced social card showed its uncertainty band
+# in NWS's own blue - the two cards were only distinguishable by the median line's color, not the
+# band. Orange pair derived at roughly the same blend-against-white weight as the existing blue
+# pair (outer ~0.3, inner ~0.7 of P2_LINE over white) rather than reusing the website's own
+# --band-05-p2/--band-25-p2 CSS hex directly - those were tuned for a browser's CSS background, a
+# lighter touch than this card's flat Pillow fill wants at the same visual weight as its blue pair.
+BAND_OUTER = {'nws': (183, 211, 246), 'personal2': (250, 217, 204)}[active_model]
+BAND_INNER = {'nws': (85, 152, 231), 'personal2': (241, 149, 113)}[active_model]
 ESTIMATED = (168, 124, 24)  # muted amber - matches build_trend_charts.ESTIMATED_COLOR (same hex,
                             # duplicated rather than imported - this file has no other dependency
                             # on that module and the value is a simple constant, same small-

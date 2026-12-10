@@ -172,11 +172,50 @@ def get_stable_onset(live_rates, live_end):
         last_seen = datetime.date.fromisoformat(state['last_seen'])
         if (today - last_seen).days <= ONSET_STATE_MAX_GAP_DAYS:
             onset = datetime.date.fromisoformat(state['onset'])
-            json.dump({'onset': onset.isoformat(), 'last_seen': today.isoformat()}, open(ONSET_STATE_PATH, 'w'))
+            # Merge, not replace - get_stable_peak() below persists its own 'peak_date' field into
+            # this same file once a crest is confirmed, and a continuing event's onset update must
+            # not silently wipe that back out every cycle.
+            state['last_seen'] = today.isoformat()
+            json.dump(state, open(ONSET_STATE_PATH, 'w'))
             return onset
+    # No state, or the gap implies the previous event truly ended - a genuinely NEW event, so any
+    # 'peak_date' left over from that prior event must NOT carry forward (it would wrongly mark
+    # this brand-new rise as already past some unrelated old crest) - write a fresh dict, not a
+    # merge, deliberately dropping it.
     onset = find_onset(live_rates, live_end)
     json.dump({'onset': onset.isoformat(), 'last_seen': today.isoformat()}, open(ONSET_STATE_PATH, 'w'))
     return onset
+
+PEAK_CONFIRM_DAYS = 2  # the live curve's own smoothed max must sit at least this many days before
+                       # its LAST point before being treated as a genuine, settled crest rather than
+                       # today's tentative high-water mark (which could still be the tip of an
+                       # ongoing rise) - same "confirm before committing" spirit as
+                       # ONSET_STATE_MAX_GAP_DAYS above.
+
+def get_stable_peak(live_dates, live_heights):
+    """Returns (peak_date, already_peaked). STICKY once established, same stability spirit (and
+    same underlying reason) as get_stable_onset(): a smoothed-max search re-run fresh every cycle
+    would be exposed to the exact class of bug get_stable_onset() was built to fix - as new
+    readings arrive near the tip of the curve, which day looks like "the" smoothed peak can jitter
+    cycle to cycle, which would silently move the peak-to-peak alignment this feeds (see its call
+    site) every time it jitters. Persisted into the same ONSET_STATE_PATH file (one state blob per
+    event) rather than a separate file, since both are scoped to "this one continuous event" and
+    get_stable_onset()'s own merge/reset logic already handles starting fresh for a new event."""
+    try:
+        state = json.load(open(ONSET_STATE_PATH))
+    except FileNotFoundError:
+        state = None
+    if state and state.get('peak_date'):
+        return datetime.date.fromisoformat(state['peak_date']), True
+
+    smoothed = cm.smooth_series([live_heights[d] for d in live_dates], window=5)
+    peak_idx = max(range(len(live_dates)), key=lambda i: smoothed[i])
+    peak_date = live_dates[peak_idx]
+    confirmed = (len(live_dates) - 1 - peak_idx) >= PEAK_CONFIRM_DAYS
+    if confirmed and state is not None:
+        state['peak_date'] = peak_date.isoformat()
+        json.dump(state, open(ONSET_STATE_PATH, 'w'))
+    return peak_date, confirmed
 
 def build_sequence(heights, harney, monroe, rates, onset, end):
     """Returns (dates, raw_triples, y0) for day in [onset, end] (inclusive) where height, rate,
@@ -414,7 +453,9 @@ def main():
 
     # --- Build each named storm's own onset-to-(crest+post-crest) curve ----------------------
     candidates = []
+    crest_date_by_label = {}
     for label, crest_date in cm.storm_crest_dates().items():
+        crest_date_by_label[label] = crest_date
         onset = find_onset(rates_hist, crest_date)
         end = min(crest_date + datetime.timedelta(days=STORM_POST_CREST_DAYS), max(heights))
         dates, triples, y0 = build_sequence(heights, harney_d, monroe_d, rates_hist, onset, end)
@@ -443,24 +484,53 @@ def main():
         if os.path.exists(JEFFREY_PNG):
             os.remove(JEFFREY_PNG)
         return
-    matched_equiv_day = day_map[len(live_dates) - 1]  # the historical day aligned with TODAY
-    print(f'Matched historical analog: {storm_label} - today corresponds to {matched_equiv_day.isoformat()} '
+    print(f'Matched historical analog: {storm_label} '
           f'(DTW curve distance {dtw_dist:.3f}, antecedent-stage diff {y0_diff:.3f} ft, combined score {combined:.3f})')
 
     ft_per_inch = fit_rain_to_level(heights, rain_hist)
     print(f'  rain-to-level factor: {ft_per_inch:+.4f} ft per inch of daily rain')
 
-    offset = current_height - heights[matched_equiv_day]
+    # --- Alignment: peak-to-peak once OUR OWN crest is confirmed, DTW-warped curve match until
+    # then (user-requested rework - the original always anchored "today" to whichever historical
+    # day the open-end DTW happened to land on, which answers "what does the matched curve's shape
+    # say happens next" but NOT "how far from peak are we"/"how fast will this recede", since that
+    # anchor day could sit anywhere on the historical curve relative to ITS OWN crest, including
+    # well past it. See get_stable_peak()'s docstring for why the peak, once confirmed, is STICKY
+    # rather than re-derived every cycle.):
+    live_peak_date, already_peaked = get_stable_peak(live_dates, live_heights)
+    if already_peaked:
+        hist_crest_date = crest_date_by_label[storm_label]
+        live_peak_height = live_heights[live_peak_date]
+        time_shift_days = (live_peak_date - hist_crest_date).days
+        matched_equiv_day = today - datetime.timedelta(days=time_shift_days)
+        offset = live_peak_height - heights[hist_crest_date]
+        print(f'  our own crest: {live_peak_date.isoformat()} ({bec.ft_in(live_peak_height)}) - '
+              f'aligned to {storm_label}\'s crest {hist_crest_date.isoformat()} '
+              f'(peak-to-peak, not DTW-warped)')
+        # PAST portion: a single FIXED calendar shift (both curves' own peak lands on the same
+        # day), not the per-point DTW warp used pre-peak - once receding, what matters is a clean
+        # day-for-day recession-rate comparison, which a locally-stretched warp would distort.
+        past_k_to_histday = {}
+        for live_date in live_dates:
+            hist_day = live_date - datetime.timedelta(days=time_shift_days)
+            if hist_day in heights:
+                past_k_to_histday[(live_date - today).days] = hist_day
+    else:
+        matched_equiv_day = day_map[len(live_dates) - 1]  # the historical day aligned with TODAY
+        print(f'  not yet past our own crest - curve-matched: today corresponds to '
+              f'{matched_equiv_day.isoformat()}')
+        offset = current_height - heights[matched_equiv_day]
 
-    # PAST portion (k = -live_days_back..0): a WARPED overlay, not a naive fixed calendar offset -
-    # for each live day, use the historical day the DTW alignment path actually matched it to (see
-    # warped_day_map's docstring). Two storms running at different speeds then still line up
-    # point-for-point on the chart, which a straight day-for-day calendar slice can't do.
-    past_k_to_histday = {}
-    for i, live_date in enumerate(live_dates):
-        hist_day = day_map.get(i)
-        if hist_day is not None:
-            past_k_to_histday[(live_date - today).days] = hist_day
+        # PAST portion (k = -live_days_back..0): a WARPED overlay, not a naive fixed calendar
+        # offset - for each live day, use the historical day the DTW alignment path actually
+        # matched it to (see warped_day_map's docstring). Two storms running at different speeds
+        # then still line up point-for-point on the chart, which a straight day-for-day calendar
+        # slice can't do.
+        past_k_to_histday = {}
+        for i, live_date in enumerate(live_dates):
+            hist_day = day_map.get(i)
+            if hist_day is not None:
+                past_k_to_histday[(live_date - today).days] = hist_day
 
     # FUTURE portion (k=1..7): real calendar continuation from matched_equiv_day (the single day
     # aligned with today) - no live data exists yet to warp against, so this borrows the matched
@@ -569,7 +639,8 @@ def main():
                                f"{fmt_dt_label(crest_dt)}")}
     print(f"  crest: {bec.ft_in(crest_pt['median'])} ({crest_native:.2f} ft LKJF1 native) at {fmt_dt_label(crest_dt)}")
 
-    analog_label = f'Historical analog ({storm_label}, height-shifted)'
+    alignment_note = 'peak-aligned' if already_peaked else 'curve-matched'
+    analog_label = f'Historical analog ({storm_label}, {alignment_note}, height-shifted)'
     series = [
         {'points': historical_pts, 'line_color': (150, 150, 150), 'label': analog_label},
         {'points': observed_pts_flagged, 'line_color': bec.INK, 'estimated_color': ds.ESTIMATED_COLOR,

@@ -662,8 +662,24 @@ def _update_archive_and_get_links():
     # by hand instead. Today IS included (not excluded) and labeled distinctly - per explicit user
     # feedback that an empty-looking list on day one read as "the feature isn't working," even
     # though a cold start with nothing yet OLDER than today is the expected, correct first state.
+    # Per explicit user request, the label also carries the snapshot's own generation TIME, not
+    # just its date - a bare date is ambiguous for an archive that (before pruning) can hold more
+    # than one meaningfully-different snapshot per day during an active event, and even for a
+    # single daily snapshot the hour tells a reader how fresh/stale that day's numbers were.
+    snapshot_time_by_date = {}
+    for d in kept_dates:
+        try:
+            snap = json.load(open(os.path.join(archive_dir, d.isoformat(), 'fan_chart_data.json')))
+            snapshot_time_by_date[d] = _compact_time(to_eastern(parse_dt(snap['generated_at'])))  # '12:05 pm'
+        except (FileNotFoundError, KeyError, ValueError):
+            pass
+
     def _label(d):
-        return f'{d.strftime("%B")} {d.day}, {d.year}' + (' (today)' if d == today else '')
+        date_label = f'{d.strftime("%B")} {d.day}, {d.year}'
+        gen_time = snapshot_time_by_date.get(d)
+        if gen_time is not None:
+            date_label += f' @ {gen_time}'
+        return date_label + (' (today)' if d == today else '')
     items = ''.join(
         f'<li><a href="archive/{d.isoformat()}/index.html">{_label(d)}</a></li>'
         for d in kept_dates
