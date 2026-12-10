@@ -4088,15 +4088,33 @@ gap-check also used, which argues against a remaining bug in our own pixel math 
 forecast region - so if there's a real residual issue, it's most likely isolated to how NOAA's own
 "observed" portion is sourced/assimilated (possibly a different, more-processed feed than the live
 USGS instantaneous reading this project fetches independently), not a repeat of the same datum bug.
-**Resolved - NOAA's own chart, not ours.** Per the user's own suggestion ("generate the nws png
+**Resolved - NOAA's own chart, not ours; AND found the real reason the overlay still doesn't line
+up with NOAA's own black line specifically.** Per the user's own suggestion ("generate the nws png
 files, perhaps that will clarify things"), pulled the cached GENF1 HEFS PNG directly - NOAA's own
-unmodified chart, no overlay of ours anywhere near it - and the same gap is visibly there: the
-black "observed" line ends around 11.6-11.7 ft at Dec 08, the blue "median" forecast line picks up
-around 10.6 ft, a real discontinuity baked into NOAA's own rendering. Checked SNFF1 (Monroe) the
-same way for comparison: its observed-to-forecast handoff is seamless, no gap at all - so this
-isn't a universal HEFS rendering quirk, it's specific to how GENF1's ensemble model's own initial
-state compares to the raw telemetry at this particular issuance. Either way, it's NOAA's own data,
-not a placement bug in `render_png_overlay` - closing this out rather than leaving it flagged.
+unmodified chart, no overlay of ours anywhere near it - and the gap between NOAA's own "observed"
+(black) and "forecast" (blue) lines is visibly there already, confirming it isn't something our
+code introduces. Checked SNFF1 (Monroe) the same way: its observed-to-forecast handoff is seamless,
+no gap - so it's not a universal HEFS quirk, it's specific to GENF1 at this issuance.
+
+Went further (user asked directly: "do your overlays align with observed?") and isolated NOAA's
+own black line's true pixel trajectory (scanned many x-columns across the Observed region,
+filtered out scattered text/gridline artifacts by keeping only the cluster that varies smoothly
+and continuously across every column - the real line, not a label). Converting that trajectory
+through this project's own `y_to_val` calibration and comparing to real NAVD88 data at the same
+dates: a remarkably consistent **+1.17 to +1.20 ft** gap across 9 independently-sampled columns -
+not noise, a real systematic offset, and close to `HARNEY_NAVD88_OFFSET` (1.300). Strong evidence
+that **NOAA draws the Observed portion of this chart in native/local-gauge datum but the Forecast
+portion in NAVD88 - two different datums in the same image.** This is consistent with everything
+seen so far: the forecast portion (calibrated via the same category-line y_to_val) agrees with
+real NAVD88 data to ~0.25-0.3in (see the datum fix above), while the observed portion does not and
+never will, through no fault of this project's own calibration or `render_png_overlay` placement -
+our green overlay is plotted correctly, consistently, in NAVD88 everywhere; NOAA's own pre-issuance
+line simply isn't in the same datum as their own post-issuance line. Not something to "fix" by
+splitting our own overlay into two datums depending on x-position - that would make it internally
+inconsistent relative to the forecast portion, which is the actually load-bearing comparison. Could
+optionally stop drawing the overlay into NOAA's own pre-issuance x-range at all (avoiding the
+visual gap entirely by just not extending that far left) if the cosmetic mismatch is worth more
+than the extra few hours of trailing context - not done yet, flagging as a real option if asked.
 
 ## Public repo split: lake-jesup-forecast + lake-jesup-dashboard
 
