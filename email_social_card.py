@@ -21,7 +21,7 @@ Reuses the SAME Gmail SMTP credentials already configured for the existing "Comi
 task - read directly from their original location at runtime every run, never copied into this
 repo (that file lives outside this project and is not under version control here).
 """
-import datetime, json, logging, os, smtplib, subprocess, sys, urllib.error, urllib.parse, urllib.request, uuid
+import datetime, json, logging, os, re, smtplib, subprocess, sys, urllib.error, urllib.parse, urllib.request, uuid
 from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -42,6 +42,8 @@ NOTIFY_URL = _pec.NOTIFY_URL
 NOTIFY_TOKEN = _pec.NOTIFY_TOKEN
 PROJECT_DIR = _pec.PROJECT_DIR
 EMAIL_CONFIG_PATH = _pec.EMAIL_CONFIG_PATH
+DASHBOARD_URL = 'https://jesup.wooleys.us/'  # the live GitHub Pages site (publish_dashboard()
+                                              # below) - the email's own "Read online" link target
 # Where this script (and the rest of the pipeline's own code) actually lives - every pipeline step
 # below is invoked by its full path here, not a bare name relying on cwd, since each step's own
 # file I/O is independently anchored to its own location (see each script's own DASHBOARD_DIR) and
@@ -385,6 +387,7 @@ def build_report_html(data, include_personal=True, nonce=''):
                      f"report generated <b>{fmt_date_short(data['generated_at'])}</b> &middot; Eastern time")
     return f"""
 <div style="max-width:760px;font-family:system-ui,-apple-system,sans-serif;color:#131d2e;">
+  <p style="font-size:12px;text-align:center;margin:0 0 10px;"><a href="{DASHBOARD_URL}" style="color:#2a78d6;">Read online &rarr;</a></p>
   <p style="font-size:13px;color:#4c5a70;text-align:center;margin:0 0 10px;">{update_times}</p>
   {top_card_html}
 
@@ -620,8 +623,8 @@ def _update_archive_and_get_links():
     """Snapshots today's dashboard state into archive/<YYYY-MM-DD>/ (overwriting any earlier
     snapshot from the same day - one snapshot per CALENDAR day, not one per 30-minute cycle, so 60
     days of retention stays a reasonable ~60 folders, not ~2880), prunes anything older than
-    ARCHIVE_RETENTION_DAYS, and returns the HTML for a "previous forecasts" links list (newest
-    first, today excluded since that's just the live page itself)."""
+    ARCHIVE_RETENTION_DAYS, writes the resulting "previous forecasts" links list into every kept
+    archived page (not just today's), and returns that same HTML for the live page's own use."""
     import shutil
     archive_dir = os.path.join(PROJECT_DIR, 'archive')
     os.makedirs(archive_dir, exist_ok=True)
@@ -685,9 +688,32 @@ def _update_archive_and_get_links():
         for d in kept_dates
     )
     if not items:
-        return ''
-    return (f'<h3 style="font-size:0.92rem;margin:1.5rem 0 0.5rem;">Previous forecasts '
-            f'(last {ARCHIVE_RETENTION_DAYS} days)</h3><ul style="margin:0;padding-left:1.2rem;">{items}</ul>')
+        links_html = ''
+    else:
+        links_html = (f'<h3 style="font-size:0.92rem;margin:1.5rem 0 0.5rem;">Previous forecasts '
+                      f'(last {ARCHIVE_RETENTION_DAYS} days)</h3><ul style="margin:0;padding-left:1.2rem;">{items}</ul>')
+
+    # Per explicit user request, every archived snapshot's own page shows the SAME full, current
+    # links list - not just whatever was active at the moment that one snapshot was archived. Each
+    # snapshot is otherwise frozen forever once written (today's own folder is the only one
+    # refreshed above), so without this, every archived page's previous-forecasts section would
+    # stay stuck showing only what existed on the day it was captured - stale, and missing
+    # whichever OTHER archived days get added after it. The div's CURRENT content is replaced via
+    # regex (not an exact-string match on the pristine empty marker) since a page archived under an
+    # earlier version of this feature may already have some older links baked in, not the bare
+    # marker.
+    marker_re = re.compile(r'<div id="previousForecasts">.*?</div>', re.DOTALL)
+    for d in kept_dates:
+        snap_index = os.path.join(archive_dir, d.isoformat(), 'index.html')
+        try:
+            html = open(snap_index, encoding='utf-8').read()
+        except FileNotFoundError:
+            continue
+        new_html, n = marker_re.subn(f'<div id="previousForecasts">{links_html}</div>', html, count=1)
+        if n:
+            open(snap_index, 'w', encoding='utf-8').write(new_html)
+
+    return links_html
 
 def publish_dashboard():
     import shutil
@@ -699,10 +725,10 @@ def publish_dashboard():
     links_html = _update_archive_and_get_links()
     if os.path.exists(index_path):
         html = open(index_path, encoding='utf-8').read()
-        marker = '<div id="previousForecasts"></div>'
-        if marker in html:
-            html = html.replace(marker, f'<div id="previousForecasts">{links_html}</div>')
-            open(index_path, 'w', encoding='utf-8').write(html)
+        new_html, n = re.compile(r'<div id="previousForecasts">.*?</div>', re.DOTALL).subn(
+            f'<div id="previousForecasts">{links_html}</div>', html, count=1)
+        if n:
+            open(index_path, 'w', encoding='utf-8').write(new_html)
 
     status = subprocess.run(['git', 'status', '--porcelain'], cwd=PROJECT_DIR,
                              capture_output=True, text=True)

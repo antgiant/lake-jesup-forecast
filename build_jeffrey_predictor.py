@@ -52,6 +52,12 @@ import data_store as ds
 # to this script's own location.
 DASHBOARD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'dashboard')
 JEFFREY_PNG = os.path.join(DASHBOARD_DIR, 'jeffrey_predictor.png')
+JEFFREY_PNG_DARK = os.path.join(DASHBOARD_DIR, 'jeffrey_predictor_dark.png')
+
+def _remove_stale_jeffrey_png():
+    for path in (JEFFREY_PNG, JEFFREY_PNG_DARK):
+        if os.path.exists(path):
+            os.remove(path)
 
 ONSET_LOOKBACK_DAYS = 30    # how far back to search for a rise's own onset - same convention as
                             # chart_markers.is_flooding_now()'s own 30-day lookback, reused rather
@@ -411,9 +417,8 @@ def main():
     if not cm.is_flooding_now(now_series):
         print("Jesup's rate of rise hasn't matched any named storm's initial-rise signature in "
               "the last 30 days - skipping the Jeffrey Blair Abbott Predictor this cycle.")
-        if os.path.exists(JEFFREY_PNG):
-            os.remove(JEFFREY_PNG)
-            print('  removed stale jeffrey_predictor.png')
+        _remove_stale_jeffrey_png()
+        print('  removed stale jeffrey_predictor.png')
         return
 
     now_utc = datetime.datetime.now(datetime.timezone.utc)
@@ -444,8 +449,7 @@ def main():
     if len(live_triples) < 2:
         print('Not enough live Harney/Monroe/Jesup overlap since onset to build a comparison curve '
               '- skipping this cycle.')
-        if os.path.exists(JEFFREY_PNG):
-            os.remove(JEFFREY_PNG)
+        _remove_stale_jeffrey_png()
         return
     live_days_back = (today - live_onset).days
     print(f'Live event onset: {live_onset.isoformat()} ({live_days_back} days ago) - '
@@ -481,8 +485,7 @@ def main():
     if storm_label is None:
         print('No named storm had a usable Harney/Monroe/Jesup curve to compare against - '
               'skipping this cycle.')
-        if os.path.exists(JEFFREY_PNG):
-            os.remove(JEFFREY_PNG)
+        _remove_stale_jeffrey_png()
         return
     print(f'Matched historical analog: {storm_label} '
           f'(DTW curve distance {dtw_dist:.3f}, antecedent-stage diff {y0_diff:.3f} ft, combined score {combined:.3f})')
@@ -656,7 +659,7 @@ def main():
         {'line_color': bec.ARROW_DRIER, 'label': 'Arrow down = drier than analog that day (in)'},
         {'line_color': cm.STORM_COLOR, 'label': 'Crest (actual or predicted)'},
     ]
-    bec.draw_chart(JEFFREY_PNG, 'Jeffrey Blair Abbott Predictor', series, anchor_eastern,
+    bec.draw_chart_both(JEFFREY_PNG, 'Jeffrey Blair Abbott Predictor', series, anchor_eastern,
                     arrows=arrows, show_backward_ticks=True, crest_marker=crest_marker,
                     legend_extra=legend_extra, show_now_line=True)
     print('wrote jeffrey_predictor.png')

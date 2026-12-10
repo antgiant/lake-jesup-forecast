@@ -38,7 +38,10 @@ DASHBOARD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '
 NWS_PNG = os.path.join(DASHBOARD_DIR, 'storm_overlay_nws.png')
 WOOLEY_PNG = os.path.join(DASHBOARD_DIR, 'storm_overlay_wooley.png')
 BOTH_PNG = os.path.join(DASHBOARD_DIR, 'storm_overlay_both.png')
-ALL_PNGS = (NWS_PNG, WOOLEY_PNG, BOTH_PNG)
+ALL_PNGS = (NWS_PNG, WOOLEY_PNG, BOTH_PNG,
+            os.path.join(DASHBOARD_DIR, 'storm_overlay_nws_dark.png'),
+            os.path.join(DASHBOARD_DIR, 'storm_overlay_wooley_dark.png'),
+            os.path.join(DASHBOARD_DIR, 'storm_overlay_both_dark.png'))
 
 MAX_HORIZON_STEPS = 32
 DAY1_STEPS = 4
@@ -221,43 +224,70 @@ def main():
     anchor_eastern = bec.to_eastern(now_dt)
     title_suffix = f'event beginning {onset.strftime("%b")} {onset.day}, {onset.year}'
 
+    # Two separate shade ramps, not one reused across both renders: _shade_ramp's LIGHT-mode range
+    # runs lightness down toward 0.55 for the most recent issuance (reads fine on a white/pale
+    # page), which would be too dark to read clearly against draw_chart's own dark-mode background
+    # - draw_chart(dark=True)'s generic color remap (_DARK_REMAP) only catches a fixed, finite set
+    # of known colors, not an arbitrarily-sized, dynamically-generated ramp like this one, so this
+    # file has to compute its own dark-appropriate ramp rather than relying on that generic path.
     p2_shades = _shade_ramp(P2_COLOR, len(p2_entries))
     nws_shades = _shade_ramp(NWS_COLOR, len(nws_entries))
+    p2_shades_dark = _shade_ramp(P2_COLOR, len(p2_entries), dark_v=0.78, light_s_scale=0.7)
+    nws_shades_dark = _shade_ramp(NWS_COLOR, len(nws_entries), dark_v=0.78, light_s_scale=0.7)
+
+    def _build(actual_color, p2_shade_list, nws_shade_list):
+        nws_s = [{'points': actual_pts, 'line_color': actual_color, 'label': 'Actual Jesup level'}]
+        for (dt, pts), shade in zip(nws_entries, nws_shade_list):
+            nws_s.append({'points': pts, 'line_color': shade, 'anchor_dot': False,
+                           'label': f'NWS, issued {dt.strftime("%b")} {dt.day}'})
+        p2_s = [{'points': actual_pts, 'line_color': actual_color, 'label': 'Actual Jesup level'}]
+        for (dt, pts), shade in zip(p2_entries, p2_shade_list):
+            p2_s.append({'points': pts, 'line_color': shade, 'anchor_dot': False,
+                         'label': f'Wooley model, issued {dt.strftime("%b")} {dt.day}'})
+        combined = [{'points': actual_pts, 'line_color': actual_color, 'label': 'Actual Jesup level'}]
+        for (dt, pts), shade in zip(p2_entries, p2_shade_list):
+            combined.append({'points': pts, 'line_color': shade, 'anchor_dot': False,
+                              'label': f'Wooley model, issued {dt.strftime("%b")} {dt.day}'})
+        for (dt, pts), shade in zip(nws_entries, nws_shade_list):
+            combined.append({'points': pts, 'line_color': shade, 'anchor_dot': False, 'dashed': True,
+                              'label': f'NWS, issued {dt.strftime("%b")} {dt.day}'})
+        return nws_s, p2_s, combined
+
+    nws_series, p2_series, combined_series = _build(ACTUAL_COLOR, p2_shades, nws_shades)
+    nws_series_dark, p2_series_dark, combined_series_dark = _build(
+        bec.DARK_ACTUAL_COLOR, p2_shades_dark, nws_shades_dark)
 
     if nws_entries:
-        series = [{'points': actual_pts, 'line_color': ACTUAL_COLOR, 'label': 'Actual Jesup level'}]
-        for (dt, pts), shade in zip(nws_entries, nws_shades):
-            series.append({'points': pts, 'line_color': shade, 'anchor_dot': False,
-                            'label': f'NWS, issued {dt.strftime("%b")} {dt.day}'})
-        bec.draw_chart(NWS_PNG, f'NWS forecast history vs. reality - {title_suffix}', series,
+        bec.draw_chart(NWS_PNG, f'NWS forecast history vs. reality - {title_suffix}', nws_series,
                         anchor_eastern, show_now_line=True)
+        bec.draw_chart(os.path.join(DASHBOARD_DIR, 'storm_overlay_nws_dark.png'),
+                        f'NWS forecast history vs. reality - {title_suffix}', nws_series_dark,
+                        anchor_eastern, show_now_line=True, dark=True)
         print(f'wrote {os.path.basename(NWS_PNG)} ({len(nws_entries)} NWS issuances overlaid)')
-    elif os.path.exists(NWS_PNG):
-        os.remove(NWS_PNG)
+    else:
+        for path in (NWS_PNG, os.path.join(DASHBOARD_DIR, 'storm_overlay_nws_dark.png')):
+            if os.path.exists(path):
+                os.remove(path)
 
     if p2_entries:
-        series = [{'points': actual_pts, 'line_color': ACTUAL_COLOR, 'label': 'Actual Jesup level'}]
-        for (dt, pts), shade in zip(p2_entries, p2_shades):
-            series.append({'points': pts, 'line_color': shade, 'anchor_dot': False,
-                            'label': f'Wooley model, issued {dt.strftime("%b")} {dt.day}'})
-        bec.draw_chart(WOOLEY_PNG, f'Wooley model forecast history vs. reality - {title_suffix}', series,
+        bec.draw_chart(WOOLEY_PNG, f'Wooley model forecast history vs. reality - {title_suffix}', p2_series,
                         anchor_eastern, show_now_line=True)
+        bec.draw_chart(os.path.join(DASHBOARD_DIR, 'storm_overlay_wooley_dark.png'),
+                        f'Wooley model forecast history vs. reality - {title_suffix}', p2_series_dark,
+                        anchor_eastern, show_now_line=True, dark=True)
         print(f'wrote {os.path.basename(WOOLEY_PNG)} ({len(p2_entries)} Wooley-model issuances overlaid)')
-    elif os.path.exists(WOOLEY_PNG):
-        os.remove(WOOLEY_PNG)
+    else:
+        for path in (WOOLEY_PNG, os.path.join(DASHBOARD_DIR, 'storm_overlay_wooley_dark.png')):
+            if os.path.exists(path):
+                os.remove(path)
 
     # Combined: model identity carried by HUE FAMILY (established NWS_LINE blue / P2_LINE orange),
     # issue date by shade within that family, dashing on NWS as a secondary non-load-bearing cue -
     # same convention build_2026_retrospective.py's own consolidated_both.png validated by hand.
-    combined = [{'points': actual_pts, 'line_color': ACTUAL_COLOR, 'label': 'Actual Jesup level'}]
-    for (dt, pts), shade in zip(p2_entries, p2_shades):
-        combined.append({'points': pts, 'line_color': shade, 'anchor_dot': False,
-                          'label': f'Wooley model, issued {dt.strftime("%b")} {dt.day}'})
-    for (dt, pts), shade in zip(nws_entries, nws_shades):
-        combined.append({'points': pts, 'line_color': shade, 'anchor_dot': False, 'dashed': True,
-                          'label': f'NWS, issued {dt.strftime("%b")} {dt.day}'})
-    bec.draw_chart(BOTH_PNG, f'Both models vs. reality (orange solid = Wooley model, blue dashed = NWS) - {title_suffix}',
-                    combined, anchor_eastern, show_now_line=True)
+    title = f'Both models vs. reality (orange solid = Wooley model, blue dashed = NWS) - {title_suffix}'
+    bec.draw_chart(BOTH_PNG, title, combined_series, anchor_eastern, show_now_line=True)
+    bec.draw_chart(os.path.join(DASHBOARD_DIR, 'storm_overlay_both_dark.png'), title, combined_series_dark,
+                    anchor_eastern, show_now_line=True, dark=True)
     print(f'wrote {os.path.basename(BOTH_PNG)}')
 
 if __name__ == '__main__':

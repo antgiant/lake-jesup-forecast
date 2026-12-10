@@ -278,7 +278,7 @@ def build_chart(label, out_path, prev_issued, prev_points, new_issued, new_point
         {'points': new_series, 'line_color': new_line_color or bec.NWS_LINE, 'band': True,
          'label': f'New forecast (issued {fmt_date_short(new_issued)})'},
     ]
-    bec.draw_chart(out_path, f'{title_label or label.capitalize()}: previous forecast vs. actual vs. new forecast',
+    bec.draw_chart_both(out_path, f'{title_label or label.capitalize()}: previous forecast vs. actual vs. new forecast',
                    series, anchor_eastern)
     return True
 

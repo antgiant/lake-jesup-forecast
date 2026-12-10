@@ -91,15 +91,21 @@ def nice_rate_ticks(y_min, y_max, target_count=4):
         ticks = [round((y_min + y_max) / 2, 6)]
     return ticks, decimals
 
-def draw_rate_chart(out_path, title, series, anchor_eastern):
+def draw_rate_chart(out_path, title, series, anchor_eastern, dark=False):
     """series: list of {'points': [{'days_ahead', 'rate'}], 'line_color', 'label'}. Plain rate of
     change only - no historical-storm reference lines here (those belong on the Jeffrey Blair
     Abbott Predictor chart specifically, per explicit user direction, not on the plain
-    rate-of-change charts)."""
+    rate-of-change charts).
+
+    dark: same convention as build_email_charts.draw_chart's own dark param - this chart has its
+    own independent drawing loop (different axis/units), so it needs the identical color-remap
+    treatment applied separately rather than inheriting it for free."""
     M, F = bec.M, bec.F
     SCALE, W, CHART_H = bec.SCALE, bec.W, bec.CHART_H
     INK, MUTED, BORDER, PAPER = bec.INK, bec.MUTED, bec.BORDER, bec.PAPER
     text_w = bec.text_w
+    def c(color):
+        return bec._DARK_REMAP.get(tuple(color), color) if dark else color
 
     all_pts = [pt for s in series for pt in s['points']]
     min_days = min([0] + [pt['days_ahead'] for pt in all_pts])
@@ -126,21 +132,21 @@ def draw_rate_chart(out_path, title, series, anchor_eastern):
 
     legend_rows = 1 + (len(series) - 1) // 3  # rough; real wrap logic mirrors draw_chart below
     SCRATCH_H = M['top'] + CHART_H + bec.TICK_BLOCK_H + bec.LEGEND_TOP_GAP + bec.LEGEND_ROW_H * (legend_rows + 1) + bec.BOTTOM_PAD
-    img = Image.new('RGBA', (W, SCRATCH_H), PAPER + (255,))
+    img = Image.new('RGBA', (W, SCRATCH_H), c(PAPER) + (255,))
     d = ImageDraw.Draw(img, 'RGBA')
-    d.text((plot_l, 14 * SCALE), title, font=F['title'], fill=INK)
+    d.text((plot_l, 14 * SCALE), title, font=F['title'], fill=c(INK))
 
     for v, label in zip(y_ticks, y_tick_labels):
         yy = Y(v)
         is_zero = abs(v) < 1e-9
-        d.line([(plot_l, yy), (plot_r, yy)], fill=(INK if is_zero else BORDER), width=(2 * SCALE if is_zero else 2))
+        d.line([(plot_l, yy), (plot_r, yy)], fill=c(INK if is_zero else BORDER), width=(2 * SCALE if is_zero else 2))
         tw = text_w(d, label, F['axis'])
-        d.text((plot_l - 14 * SCALE - tw, yy - F['axis'].size // 2), label, font=F['axis'], fill=MUTED)
+        d.text((plot_l - 14 * SCALE - tw, yy - F['axis'].size // 2), label, font=F['axis'], fill=c(MUTED))
 
     for xx, wd, sub, tw, tw2 in bec.compute_x_ticks(d, X, min_days, max_days, anchor_eastern, show_backward_ticks=True):
-        d.line([(xx, plot_t), (xx, plot_b)], fill=BORDER, width=2)
-        d.text((xx - tw / 2, plot_b + 12 * SCALE), wd, font=F['axis'], fill=MUTED)
-        d.text((xx - tw2 / 2, plot_b + 12 * SCALE + F['axis'].size + 4 * SCALE), sub, font=F['axis_sub'], fill=MUTED)
+        d.line([(xx, plot_t), (xx, plot_b)], fill=c(BORDER), width=2)
+        d.text((xx - tw / 2, plot_b + 12 * SCALE), wd, font=F['axis'], fill=c(MUTED))
+        d.text((xx - tw2 / 2, plot_b + 12 * SCALE + F['axis'].size + 4 * SCALE), sub, font=F['axis_sub'], fill=c(MUTED))
 
     for s in series:
         pts = s['points']
@@ -152,12 +158,12 @@ def draw_rate_chart(out_path, title, series, anchor_eastern):
             for pt0, pt1 in zip(pts, pts[1:]):
                 xy = [(X(pt0['days_ahead']), Y(pt0['rate'])), (X(pt1['days_ahead']), Y(pt1['rate']))]
                 if pt0.get('estimated') or pt1.get('estimated'):
-                    bec._draw_dashed_line(d, xy, fill=s['estimated_color'], width=4 * SCALE)
+                    bec._draw_dashed_line(d, xy, fill=c(s['estimated_color']), width=4 * SCALE)
                 else:
-                    d.line(xy, fill=s['line_color'], width=4 * SCALE, joint='curve')
+                    d.line(xy, fill=c(s['line_color']), width=4 * SCALE, joint='curve')
         else:
             line = [(X(pt['days_ahead']), Y(pt['rate'])) for pt in pts]
-            d.line(line, fill=s['line_color'], width=4 * SCALE, joint='curve')
+            d.line(line, fill=c(s['line_color']), width=4 * SCALE, joint='curve')
 
     SW = 24 * SCALE
     legend_top = plot_b + bec.TICK_BLOCK_H + bec.LEGEND_TOP_GAP
@@ -187,8 +193,8 @@ def draw_rate_chart(out_path, title, series, anchor_eastern):
     for row in rows:
         lx = plot_l
         for s in row:
-            d.line([(lx, ly + 8 * SCALE), (lx + SW, ly + 8 * SCALE)], fill=s['line_color'], width=4 * SCALE)
-            d.text((lx + SW + 6 * SCALE, ly), s['label'], font=F['legend'], fill=MUTED)
+            d.line([(lx, ly + 8 * SCALE), (lx + SW, ly + 8 * SCALE)], fill=c(s['line_color']), width=4 * SCALE)
+            d.text((lx + SW + 6 * SCALE, ly), s['label'], font=F['legend'], fill=c(MUTED))
             lx += SW + 6 * SCALE + text_w(d, s['label'], F['legend']) + bec.LEGEND_ITEM_GAP
         ly += bec.LEGEND_ROW_H
     content_bottom = ly + bec.BOTTOM_PAD
@@ -280,7 +286,7 @@ def main():
         else:
             height_series = [{'points': to_height_points(series_by_lake[lake], now_utc), 'line_color': color,
                                'band': False, 'label': f'{label} level'}]
-        bec.draw_chart(os.path.join(DASHBOARD_DIR, f'{lake}_height_7d.png'), f'{label}: level, past 7 days', height_series,
+        bec.draw_chart_both(os.path.join(DASHBOARD_DIR, f'{lake}_height_7d.png'), f'{label}: level, past 7 days', height_series,
                         anchor_eastern, show_backward_ticks=True)
 
     rate_pts_by_lake = {
@@ -296,11 +302,16 @@ def main():
             s['estimated_label'] = f'{label} — ESTIMATED (gauge offline, Harney+Monroe formula)'
         return s
 
+    def draw_rate_chart_both(out_path, title, series, anchor_eastern):
+        draw_rate_chart(out_path, title, series, anchor_eastern)
+        base, ext = os.path.splitext(out_path)
+        draw_rate_chart(f'{base}_dark{ext}', title, series, anchor_eastern, dark=True)
+
     for lake, (label, color) in LAKES.items():
-        draw_rate_chart(os.path.join(DASHBOARD_DIR, f'{lake}_rate.png'), f'{label}: rate of change, past 7 days (smoothed)',
+        draw_rate_chart_both(os.path.join(DASHBOARD_DIR, f'{lake}_rate.png'), f'{label}: rate of change, past 7 days (smoothed)',
                          [rate_series_dict(lake, f'{label} rate of change', color)], anchor_eastern)
 
-    draw_rate_chart(os.path.join(DASHBOARD_DIR, 'rate_combined.png'), 'Rate of change, past 7 days (smoothed) — all three lakes',
+    draw_rate_chart_both(os.path.join(DASHBOARD_DIR, 'rate_combined.png'), 'Rate of change, past 7 days (smoothed) — all three lakes',
                      [rate_series_dict(lake, label, color) for lake, (label, color) in LAKES.items()],
                      anchor_eastern)
 

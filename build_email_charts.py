@@ -84,6 +84,46 @@ NOW_LINE_COLOR = (27, 175, 122)  # dataviz skill palette slot 3 (teal/green) - a
                                   # marker reads as its own distinct thing rather than blending into
                                   # an existing series or reference line.
 
+# Dark-mode counterparts, per explicit user request ("some charts are dark mode aware and some are
+# not - can they all be"). The website's own SVG charts already adapt live (they're drawn with CSS
+# custom properties, which the browser re-resolves whenever the page's theme changes), but these
+# Pillow-rendered PNGs are baked once per cycle - a light-mode PNG embedded in a dark-themed page
+# would read as a jarring white rectangle. draw_chart(dark=True) renders a SEPARATE PNG (the caller
+# picks the output path/suffix) using this palette instead, matching the website's own
+# :root[data-theme="dark"] CSS tokens exactly where one already exists, so a dark-mode PNG and the
+# page's native dark-mode SVG charts share one consistent look.
+DARK_INK = (233, 238, 247)       # --ink-primary (dark)
+DARK_MUTED = (108, 120, 144)     # --ink-muted (dark)
+DARK_BORDER = (34, 49, 80)       # --border (dark)
+DARK_PAPER = (17, 27, 48)        # --surface-raised (dark) - a chart's own "page" background
+DARK_NWS_LINE = (127, 176, 236)  # --accent-line (dark)
+DARK_P2_LINE = (240, 151, 95)    # --accent-line-alt (dark)
+DARK_NOW_LINE_COLOR = (74, 214, 163)    # same lightening treatment as the website's own tokens
+                                         # above, applied to this one (no website CSS var exists
+                                         # for it, since the SVG charts have no "now" line)
+DARK_STORM_COLOR = DARK_INK             # same role chart_markers.STORM_COLOR plays in light mode
+                                         # (matches that module's own "= the social card's INK")
+DARK_PERSONAL_COLOR = (219, 110, 110)   # lightened from chart_markers.PERSONAL_COLOR's dark brick
+                                         # red - same hue, raised lightness for contrast against a
+                                         # dark background, distinct from the lighter red below
+DARK_ESTIMATED_COLOR = (214, 166, 86)   # lightened amber
+DARK_ACTUAL_COLOR = (237, 125, 125)     # lightened from (191, 42, 42) - the recurring "actual
+                                         # observed" red build_correction_charts.py/build_jeffrey_
+                                         # predictor.py/build_storm_overlay_charts.py all share
+
+# Keyed by VALUE, not by which constant happens to hold it - several of the names above are the
+# exact same RGB tuple on purpose (ARROW_WETTER==NWS_LINE, ARROW_DRIER==P2_LINE, OBSERVED==INK), so
+# one entry here covers every alias at once. Colors chosen by a CALLER and baked into a series/
+# arrow/storm_peaks/crest_marker dict before draw_chart ever sees them can only be theme-swapped by
+# matching their VALUE this way - the caller resolved e.g. bec.NWS_LINE to a plain tuple long
+# before any light/dark decision gets made here.
+_DARK_REMAP = {
+    PAPER: DARK_PAPER, INK: DARK_INK, MUTED: DARK_MUTED, BORDER: DARK_BORDER,
+    NWS_LINE: DARK_NWS_LINE, P2_LINE: DARK_P2_LINE, NOW_LINE_COLOR: DARK_NOW_LINE_COLOR,
+    cm.STORM_COLOR: DARK_STORM_COLOR, cm.PERSONAL_COLOR: DARK_PERSONAL_COLOR,
+    ESTIMATED_COLOR: DARK_ESTIMATED_COLOR, (191, 42, 42): DARK_ACTUAL_COLOR,
+}
+
 F = {
     'title': ImageFont.truetype('fonts/BarlowCondensed-ExtraBold.ttf', 30 * SCALE),
     'axis': ImageFont.truetype('fonts/Barlow-SemiBold.ttf', 20 * SCALE),
@@ -284,7 +324,7 @@ def compute_x_ticks(d, X, min_days, max_days, anchor_eastern, show_backward_tick
 
 def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_items=None, arrows=None,
                show_backward_ticks=False, relative_ticks=False, crest_marker=None, legend_extra=None,
-               show_now_line=False):
+               show_now_line=False, dark=False):
     """series: list of dicts {points, line_color, band (bool), label, dashed (bool, default
     False), anchor_dot (bool, default True)}. `dashed` draws that series as a dash pattern instead
     of a solid line (_draw_dashed_line) - added for the Jeffrey Blair Abbott Predictor's "projected"
@@ -350,10 +390,19 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
     wrapping. Draws onto a generously-tall scratch canvas, then crops to whatever the legend
     actually needed - never shrinks the legend font to force a fit, since unreadably-small legend
     text is worse than a taller image.
+
+    dark: renders this same chart in its dark-mode palette instead (see _DARK_REMAP) - the caller
+    picks a different out_path (e.g. a '_dark' suffix) and is responsible for calling this twice if
+    both variants are wanted. Every color used below - this function's own axis/grid/legend ink as
+    well as whatever a series/arrows/storm_peaks/crest_marker dict supplies - passes through the
+    local c() helper, which is a no-op when dark=False.
     """
+    def c(color):
+        return _DARK_REMAP.get(tuple(color), color) if dark else color
+
     SCRATCH_H = (M['top'] + CHART_H + TICK_BLOCK_H + LEGEND_TOP_GAP
                  + LEGEND_ROW_H * (len(series) + len(legend_extra or [])) + BOTTOM_PAD)
-    img = Image.new('RGBA', (W, SCRATCH_H), PAPER + (255,))
+    img = Image.new('RGBA', (W, SCRATCH_H), c(PAPER) + (255,))
     d = ImageDraw.Draw(img, 'RGBA')
 
     all_pts = [p for s in series for p in s['points']]
@@ -389,26 +438,26 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
     def X(days): return plot_l + (days - min_days) / span * plot_w
     def Y(val): return plot_t + plot_h - (val - y_min) / (y_max - y_min) * plot_h
 
-    d.text((plot_l, 14 * SCALE), title, font=F['title'], fill=INK)
+    d.text((plot_l, 14 * SCALE), title, font=F['title'], fill=c(INK))
 
     for v, label in zip(y_ticks, y_tick_labels):
         yy = Y(v)
-        d.line([(plot_l, yy), (plot_r, yy)], fill=BORDER, width=2)
+        d.line([(plot_l, yy), (plot_r, yy)], fill=c(BORDER), width=2)
         tw = text_w(d, label, F['axis'])
-        d.text((plot_l - 14 * SCALE - tw, yy - F['axis'].size // 2), label, font=F['axis'], fill=MUTED)
+        d.text((plot_l - 14 * SCALE - tw, yy - F['axis'].size // 2), label, font=F['axis'], fill=c(MUTED))
 
     # x ticks: real Eastern midnights, skipping any that would overlap (or duplicate) the previous
     # label - see compute_x_ticks above.
     for xx, wd, sub, tw, tw2 in compute_x_ticks(d, X, min_days, max_days, anchor_eastern, show_backward_ticks):
-        d.line([(xx, plot_t), (xx, plot_b)], fill=BORDER, width=2)
-        d.text((xx - tw / 2, plot_b + 12 * SCALE), wd, font=F['axis'], fill=MUTED)
-        d.text((xx - tw2 / 2, plot_b + 12 * SCALE + F['axis'].size + 4 * SCALE), sub, font=F['axis_sub'], fill=MUTED)
+        d.line([(xx, plot_t), (xx, plot_b)], fill=c(BORDER), width=2)
+        d.text((xx - tw / 2, plot_b + 12 * SCALE), wd, font=F['axis'], fill=c(MUTED))
+        d.text((xx - tw2 / 2, plot_b + 12 * SCALE + F['axis'].size + 4 * SCALE), sub, font=F['axis_sub'], fill=c(MUTED))
 
     # "Now" reference line - drawn with the other grid lines (before the bands/series data), so the
     # actual lines/arrows/crest marker still draw on top of it and stay fully legible.
     if show_now_line:
         now_x = X(0.0)
-        _draw_dashed_line(d, [(now_x, plot_t), (now_x, plot_b)], fill=NOW_LINE_COLOR, width=3 * SCALE)
+        _draw_dashed_line(d, [(now_x, plot_t), (now_x, plot_b)], fill=c(NOW_LINE_COLOR), width=3 * SCALE)
 
     # Bands first, in their own pass, each on a separate fully-transparent layer composited onto
     # the real image with Image.alpha_composite - plain ImageDraw does NOT blend a semi-transparent
@@ -425,25 +474,25 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
         ld = ImageDraw.Draw(layer, 'RGBA')
         outer = [(X(p['days_ahead']), Y(p['p95'])) for p in band_pts] + \
                 [(X(p['days_ahead']), Y(p['p05'])) for p in reversed(band_pts)]
-        ld.polygon(outer, fill=tuple(s['line_color']) + (BAND_OUTER_ALPHA,))
+        ld.polygon(outer, fill=c(s['line_color']) + (BAND_OUTER_ALPHA,))
         inner_pts = [p for p in band_pts if 'p25' in p]
         if inner_pts:
             inner = [(X(p['days_ahead']), Y(p['p75'])) for p in inner_pts] + \
                     [(X(p['days_ahead']), Y(p['p25'])) for p in reversed(inner_pts)]
-            ld.polygon(inner, fill=tuple(s['line_color']) + (BAND_INNER_ALPHA,))
+            ld.polygon(inner, fill=c(s['line_color']) + (BAND_INNER_ALPHA,))
         img.alpha_composite(layer)
     d = ImageDraw.Draw(img, 'RGBA')  # re-bind: alpha_composite() above replaced img's pixel buffer
 
     for s in series:
         pts = s['points']
         if s.get('estimated_color'):
-            _draw_flagged_line(d, pts, X, Y, s['line_color'], s['estimated_color'], 4 * SCALE)
+            _draw_flagged_line(d, pts, X, Y, c(s['line_color']), c(s['estimated_color']), 4 * SCALE)
         else:
             line = [(X(p['days_ahead']), Y(p['median'])) for p in pts]
             if s.get('dashed'):
-                _draw_dashed_line(d, line, fill=s['line_color'], width=4 * SCALE)
+                _draw_dashed_line(d, line, fill=c(s['line_color']), width=4 * SCALE)
             else:
-                d.line(line, fill=s['line_color'], width=4 * SCALE, joint='curve')
+                d.line(line, fill=c(s['line_color']), width=4 * SCALE, joint='curve')
         # mark each series' own earliest point (its "now"/reference anchor) - a series' own
         # anchor can sit slightly before days_ahead=0 (e.g. Wooley model's own reference bin lags
         # live "now" slightly), so this is per-series, not one single shared "observed" dot.
@@ -453,9 +502,9 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
         if s.get('anchor_dot', True):
             first_pt = min(pts, key=lambda p: p['days_ahead'])
             ox, oy = X(first_pt['days_ahead']), Y(first_pt['median'])
-            dot_color = ESTIMATED_COLOR if first_pt.get('estimated') else OBSERVED
+            dot_color = c(ESTIMATED_COLOR) if first_pt.get('estimated') else c(OBSERVED)
             d.ellipse([ox - 7 * SCALE, oy - 7 * SCALE, ox + 7 * SCALE, oy + 7 * SCALE],
-                       fill=dot_color, outline=PAPER, width=3)
+                       fill=dot_color, outline=c(PAPER), width=3)
 
     # Rainfall-difference arrows (Jeffrey Blair Abbott Predictor only) - x-position via this
     # function's own X() closure (same coordinate space as the lines above), but LENGTH via the
@@ -500,7 +549,7 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
             y_to = max(y_from - arrow_px, plot_t + reserved)
         else:
             y_to = min(y_from - arrow_px, plot_b - reserved)
-        color = ARROW_WETTER if a['delta_in'] > 0 else ARROW_DRIER
+        color = c(ARROW_WETTER) if a['delta_in'] > 0 else c(ARROW_DRIER)
         direction = 1 if y_to > y_from else -1
         tag_x = tag_y = None
         if label:
@@ -573,13 +622,13 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
                                                                   # a diagonal to its near edge if it did
                 d.line([(x, leader_from_y), (leader_to_x, leader_to_y)], fill=color, width=1 * SCALE)
             d.rounded_rectangle([tag_x, tag_y, tag_x + tag_w, tag_y + tag_h], radius=3 * SCALE, fill=color)
-            d.text((tag_x + pad_x, tag_y + pad_y), s['label'], font=F['axis_sub'], fill=PAPER)
+            d.text((tag_x + pad_x, tag_y + pad_y), s['label'], font=F['axis_sub'], fill=c(PAPER))
             occupied_rects.append((tag_x, tag_y, tag_x + tag_w, tag_y + tag_h))
 
     if crest_marker:
         cx, cy = X(crest_marker['days_ahead']), Y(crest_marker['value'])
         r = 7 * SCALE
-        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=cm.STORM_COLOR, outline=PAPER, width=3)
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=c(cm.STORM_COLOR), outline=c(PAPER), width=3)
         # Multi-line tag (one line per '\n'-separated piece of the label) - a single wide line was
         # found to obscure too much of the rest of the chart underneath it; stacking narrows the
         # box considerably at the cost of some extra height, which this chart has more room for.
@@ -643,12 +692,12 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
         # the near end just touches the dot's own edge, which needs no separate cleanup.
         box_edge_y = tag_y if tag_y > cy else tag_y + tag_h
         anchor_x = min(max(cx, tag_x), tag_x + tag_w)
-        d.line([(cx, cy), (anchor_x, box_edge_y)], fill=cm.STORM_COLOR, width=2 * SCALE)
+        d.line([(cx, cy), (anchor_x, box_edge_y)], fill=c(cm.STORM_COLOR), width=2 * SCALE)
 
-        d.rounded_rectangle([tag_x, tag_y, tag_x + tag_w, tag_y + tag_h], radius=4 * SCALE, fill=cm.STORM_COLOR)
+        d.rounded_rectangle([tag_x, tag_y, tag_x + tag_w, tag_y + tag_h], radius=4 * SCALE, fill=c(cm.STORM_COLOR))
         for i, ln in enumerate(lines):
             lw = text_w(d, ln, F['tag'])
-            d.text((tag_x + tag_w / 2 - lw / 2, tag_y + pad_y + i * line_h), ln, font=F['tag'], fill=PAPER)
+            d.text((tag_x + tag_w / 2 - lw / 2, tag_y + pad_y + i * line_h), ln, font=F['tag'], fill=c(PAPER))
 
     # Reference lines (historical storm peaks always; property thresholds only on the personal
     # variant) - same stacking logic as the social card's, scoped to THIS chart's own plot bounds.
@@ -656,6 +705,7 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
         TAG_GAP = 4 * SCALE
         next_top = plot_t
         for value, label_text, color in reversed(cm.in_range_markers(y_min, y_max, storm_peaks, extra_items)):
+            color = c(color)
             yy = Y(value)
             for seg_x in range(int(plot_l), int(plot_r), 16 * SCALE):
                 d.line([(seg_x, yy), (min(seg_x + 9 * SCALE, plot_r), yy)], fill=color, width=2 * SCALE)
@@ -668,7 +718,7 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
             next_top = tag_y + tag_h + TAG_GAP
             d.rounded_rectangle([tag_x, tag_y, tag_x + tag_w, tag_y + tag_h], radius=4 * SCALE, fill=color)
             d.text((tag_x + tag_w / 2 - tw / 2, tag_y + (tag_h - F['tag'].size) / 2 - 3 * SCALE),
-                   label, font=F['tag'], fill=PAPER)
+                   label, font=F['tag'], fill=c(PAPER))
 
     # legend - wraps onto as many rows as needed (never shrinks text to force a fit onto one row)
     SW = 24 * SCALE  # swatch width
@@ -707,10 +757,10 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
         for s in row:
             swatch = [(lx, ly + 8 * SCALE), (lx + SW, ly + 8 * SCALE)]
             if s.get('dashed'):
-                _draw_dashed_line(d, swatch, fill=s['line_color'], width=4 * SCALE)
+                _draw_dashed_line(d, swatch, fill=c(s['line_color']), width=4 * SCALE)
             else:
-                d.line(swatch, fill=s['line_color'], width=4 * SCALE)
-            d.text((lx + SW + 6 * SCALE, ly), s['label'], font=F['legend'], fill=MUTED)
+                d.line(swatch, fill=c(s['line_color']), width=4 * SCALE)
+            d.text((lx + SW + 6 * SCALE, ly), s['label'], font=F['legend'], fill=c(MUTED))
             lx += SW + 6 * SCALE + text_w(d, s['label'], F['legend']) + LEGEND_ITEM_GAP
         ly += LEGEND_ROW_H
     content_bottom = ly + BOTTOM_PAD
@@ -719,6 +769,17 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
     final = final.resize((W // SCALE, int(content_bottom) // SCALE), Image.LANCZOS)
     final.save(out_path)
     print(f'wrote {out_path}')
+
+def draw_chart_both(out_path, *args, **kwargs):
+    """Renders BOTH the light (unchanged out_path) and dark (same path with a '_dark' suffix added
+    before the extension) variants of one chart in a single call - the website picks between them
+    at runtime based on the page's own current theme (see fan_chart_artifact.html's loadThemedChart
+    JS). The single call site per chart (replacing a bare draw_chart() call) is what let every
+    existing chart-producing script pick up dark-mode support with a one-line rename rather than
+    needing its own light/dark branching logic duplicated throughout."""
+    draw_chart(out_path, *args, **kwargs)
+    base, ext = os.path.splitext(out_path)
+    draw_chart(f'{base}_dark{ext}', *args, dark=True, **kwargs)
 
 def main():
     data = json.load(open(os.path.join(DASHBOARD_DIR, 'fan_chart_data.json')))
@@ -746,13 +807,13 @@ def main():
     # only ever looks at storm_peaks, never the personal thresholds) so the two only ever differ in
     # which reference lines are drawn, not in axis scale.
     for suffix, extra in (('', None), ('_personal', cm.PERSONAL_THRESHOLDS)):
-        draw_chart(os.path.join(DASHBOARD_DIR, f'chart_nws{suffix}.png'), 'NWS-based forecast',
+        draw_chart_both(os.path.join(DASHBOARD_DIR, f'chart_nws{suffix}.png'), 'NWS-based forecast',
                    [{'points': nws_series, 'line_color': NWS_LINE, 'band': True, 'label': 'NWS median'}],
                    anchor_eastern, storm_peaks=storm_peaks, extra_items=extra, legend_extra=jesup_estimated_legend)
-        draw_chart(os.path.join(DASHBOARD_DIR, f'chart_p2{suffix}.png'), 'Wooley model',
+        draw_chart_both(os.path.join(DASHBOARD_DIR, f'chart_p2{suffix}.png'), 'Wooley model',
                    [{'points': p2_series, 'line_color': P2_LINE, 'band': True, 'label': 'Wooley model median'}],
                    anchor_eastern, storm_peaks=storm_peaks, extra_items=extra)
-        draw_chart(os.path.join(DASHBOARD_DIR, f'chart_compare{suffix}.png'), 'Compare the two forecasts',
+        draw_chart_both(os.path.join(DASHBOARD_DIR, f'chart_compare{suffix}.png'), 'Compare the two forecasts',
                    [{'points': nws_series, 'line_color': NWS_LINE, 'band': True, 'label': 'NWS'},
                     {'points': p2_series, 'line_color': P2_LINE, 'band': True, 'label': 'Wooley model'}],
                    anchor_eastern, storm_peaks=storm_peaks, extra_items=extra, legend_extra=jesup_estimated_legend)
