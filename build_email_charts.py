@@ -473,6 +473,10 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
     # (ARROW_WETTER/ARROW_DRIER/ARROW_PX_PER_INCH are module-level constants, not local here.)
     occupied_rects = []  # (x0, y0, x1, y1) of every tag drawn so far - crest_marker below auto-
                           # positions around these instead of risking an overlap.
+    # Two passes: geometry/placement first (no drawing), THEN draw - the placement pass needs every
+    # arrow's natural tag position before it can detect and resolve overlaps between NEIGHBORS, so
+    # it can't be done arrow-by-arrow in a single pass the way drawing can.
+    specs = []
     for a in (arrows or []):
         x = X(a['days_ahead'])
         y_from = Y(a['base_value'])
@@ -497,19 +501,79 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
         else:
             y_to = min(y_from - arrow_px, plot_b - reserved)
         color = ARROW_WETTER if a['delta_in'] > 0 else ARROW_DRIER
-        d.line([(x, y_from), (x, y_to)], fill=color, width=3 * SCALE)
         direction = 1 if y_to > y_from else -1
+        tag_x = tag_y = None
+        if label:
+            tag_x = min(max(x - tag_w / 2, plot_l), plot_r - tag_w)
+            tag_y = y_to + direction * head + (gap if direction > 0 else -gap - tag_h)
+        specs.append({'x': x, 'y_from': y_from, 'y_to': y_to, 'color': color, 'direction': direction,
+                      'head': head, 'label': label, 'tag_x': tag_x, 'tag_y': tag_y,
+                      'tag_w': tag_w, 'tag_h': tag_h, 'staggered': False})
+
+    # Declutter pass: on a chart with several arrows close together (adjacent days, or a big
+    # difference next to a small one), their labels at each arrow's own natural (fixed-gap)
+    # position can overlap - per explicit user request, fixed WITHOUT touching font size or arrow
+    # length (arrow_px/y_to/y_from above are never altered past this point): colliding labels are
+    # pushed further out along their OWN arrow's direction in a staircase until clear, with a thin
+    # leader line back to the arrowhead so a label that's been pushed out is still unambiguously
+    # tied to its own arrow rather than reading as the neighbor's.
+    STAGGER_STEP = 3 * SCALE    # extra travel per collision level, beyond the label's own height -
+                                # most of the separation comes from tag_h itself, this is just margin
+    MAX_STAGGER_LEVELS = 6      # past this many vertical steps, stop climbing (likely pinned near
+                                # the plot's own top/bottom edge with no more room that direction)
+                                # and resolve whatever's left by sliding sideways instead
+    def _rects_overlap(r1, r2):
+        return not (r1[2] <= r2[0] or r2[2] <= r1[0] or r1[3] <= r2[1] or r2[3] <= r1[1])
+    for dirn in (1, -1):
+        group = sorted((s for s in specs if s['label'] and s['direction'] == dirn), key=lambda s: s['x'])
+        placed = []
+        for s in group:
+            base_x, base_y = s['tag_x'], s['tag_y']
+            x, y = base_x, base_y
+            level = 0
+            rect = (x, y, x + s['tag_w'], y + s['tag_h'])
+            while any(_rects_overlap(rect, p) for p in placed) and level < MAX_STAGGER_LEVELS:
+                level += 1
+                y = max(plot_t, min(base_y + dirn * level * (s['tag_h'] + STAGGER_STEP), plot_b - s['tag_h']))
+                rect = (x, y, x + s['tag_w'], y + s['tag_h'])
+            # Vertical room can run out near a plot edge (e.g. a cluster of arrows right under the
+            # peak, with little headroom above the curve before the chart's own top margin) before
+            # every collision clears - slide right as a second-dimension fallback; there's reliably
+            # more horizontal room mid-chart than vertical room pinned against an edge.
+            shove = 0
+            while any(_rects_overlap(rect, p) for p in placed):
+                shove += s['tag_w'] + STAGGER_STEP
+                new_x = min(base_x + shove, plot_r - s['tag_w'])
+                if new_x == x:
+                    break  # out of horizontal room too - accept the remaining overlap
+                x = new_x
+                rect = (x, y, x + s['tag_w'], y + s['tag_h'])
+            if (x, y) != (base_x, base_y):
+                s['tag_x'], s['tag_y'] = x, y
+                s['staggered'] = True
+            placed.append(rect)
+
+    for s in specs:
+        x, y_from, y_to, color, direction, head = s['x'], s['y_from'], s['y_to'], s['color'], s['direction'], s['head']
+        d.line([(x, y_from), (x, y_to)], fill=color, width=3 * SCALE)
         d.polygon([(x, y_to), (x - head / 2, y_to - direction * head), (x + head / 2, y_to - direction * head)],
                   fill=color)
         # Fly-out label (the +/- inches of rain that arrow represents) - a small pill continuing
         # past the arrowhead in the same direction the arrow already points, so it never overlaps
-        # the shaft or the triangle itself.
-        if label:
+        # the shaft or the triangle itself (and, once staggered, a thin leader line in its place).
+        if s['label']:
             pad_x, pad_y = 5 * SCALE, 3 * SCALE
-            tag_x = min(max(x - tag_w / 2, plot_l), plot_r - tag_w)
-            tag_y = y_to + direction * head + (gap if direction > 0 else -gap - tag_h)
+            tag_x, tag_y, tag_w, tag_h = s['tag_x'], s['tag_y'], s['tag_w'], s['tag_h']
+            if s['staggered']:
+                leader_from_y = y_to + direction * head
+                leader_to_y = tag_y if direction > 0 else tag_y + tag_h
+                leader_to_x = min(max(x, tag_x), tag_x + tag_w)  # nearest point ON the tag to the
+                                                                  # arrow's own x - a straight drop
+                                                                  # if the tag never moved sideways,
+                                                                  # a diagonal to its near edge if it did
+                d.line([(x, leader_from_y), (leader_to_x, leader_to_y)], fill=color, width=1 * SCALE)
             d.rounded_rectangle([tag_x, tag_y, tag_x + tag_w, tag_y + tag_h], radius=3 * SCALE, fill=color)
-            d.text((tag_x + pad_x, tag_y + pad_y), label, font=F['axis_sub'], fill=PAPER)
+            d.text((tag_x + pad_x, tag_y + pad_y), s['label'], font=F['axis_sub'], fill=PAPER)
             occupied_rects.append((tag_x, tag_y, tag_x + tag_w, tag_y + tag_h))
 
     if crest_marker:
