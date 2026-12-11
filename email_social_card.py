@@ -57,11 +57,16 @@ DASHBOARD_URL = 'https://jesup.wooleys.us/'  # the live GitHub Pages site (publi
 #     is USGS's own documented deep-link format (confirmed against a real USGS monitoring-location
 #     URL) for gage height (parameter 00065) over the trailing 7 days - the SAME window these height
 #     charts plot, per explicit user request ("ideally showing the same range").
-#   - Jesup has no USGS gauge of its own (see data_store.py's SJRWMD-sourced series) - LKJF1 is its
-#     own real, separate NOAA NWPS gauge page (confirmed live: "St. Johns River at Lake Jesup Outlet
-#     near Sanford"), observed-only (no NWS forecast product for Jesup - the whole reason this
-#     project exists), which makes it the better match over SJRWMD's own data portal (mdp.sjrwmd.
-#     com), which turned out to be a JS-rendered internal data API with no clean human-facing page.
+#   - Jesup has no USGS gauge of its own (see data_store.py's SJRWMD-sourced series). NOAA's own
+#     LKJF1 NWPS gauge page was tried first here, but the user found it no longer works live - the
+#     real, working public page is SJRWMD's own MyDistrictData viewer for this exact station (id
+#     43103, confirmed live by the user directly: mdp.sjrwmd.com/general?...&stationId=43103#Water_
+#     Level) - SJRWMD, not NOAA, since that's literally where data_store.py's own Jesup series
+#     comes from (_JESUP_BASE's mdp.sjrwmd.com host) anyway. Its from/to query params are ABSOLUTE
+#     timestamps, not a relative "trailing N days" range like USGS's period=P7D, so this link's own
+#     default window will gradually go stale rather than always showing the last 7 days - accepted
+#     rather than guessing at an unverified relative-range URL variant for a page this project can't
+#     otherwise inspect (it's a JS single-page app WebFetch can't render).
 #   - Harney/Monroe's NWS-based forecast chart links to each gauge's own NWPS page (water.noaa.gov/
 #     gauges/<LID>) - "the page where you can see the forecasts," per explicit user request.
 #   - harney_correction.png/monroe_correction.png overlay real data directly onto an ARCHIVED COPY
@@ -72,7 +77,7 @@ DASHBOARD_URL = 'https://jesup.wooleys.us/'  # the live GitHub Pages site (publi
 OFFICIAL_SOURCES = {
     'harney_usgs': 'https://waterdata.usgs.gov/monitoring-location/USGS-02234000/#dataTypeId=continuous-00065-0&amp;period=P7D',
     'monroe_usgs': 'https://waterdata.usgs.gov/monitoring-location/USGS-02234500/#dataTypeId=continuous-00065-0&amp;period=P7D',
-    'jesup_noaa': 'https://water.noaa.gov/gauges/LKJF1',
+    'jesup_sjrwmd': 'https://mdp.sjrwmd.com/general?from=20260810T215247&amp;to=20261210T215247&amp;stationId=43103#Water_Level',
     'harney_nws': 'https://water.noaa.gov/gauges/GENF1',
     'monroe_nws': 'https://water.noaa.gov/gauges/SNFF1',
     'harney_hefs': 'https://water.noaa.gov/resources/probabilistic/short_term/GENF1.shortrange.hefs.png',
@@ -380,12 +385,12 @@ def build_report_html(data, include_personal=True, nonce=''):
     if any(os.path.exists(f'{PROJECT_DIR}\\{fn}') for _, fn in rate_imgs):
         trend_section += ('\n  <h2 style="font-size:16px;margin:24px 0 4px;">Rate of change (smoothed)</h2>\n'
                            '  <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;margin:0 0 8px;">Each line averages at least 3 consecutive raw readings to cut through normal sensor noise, without resampling into a coarser time window - every point stays at the source\'s own native resolution. Lake Jesup\'s own chart also marks the initial rate of rise reached at the start of each named historical storm already tracked on this project\'s dashboard.</p>\n')
-        # Per-lake official-source link (USGS for Harney/Monroe, NOAA's own LKJF1 gauge page for
-        # Jesup - see OFFICIAL_SOURCES' own comment for why each was picked) - 'combined' has no
+        # Per-lake official-source link (USGS for Harney/Monroe, SJRWMD's own MyDistrictData page
+        # for Jesup - see OFFICIAL_SOURCES' own comment for why each was picked) - 'combined' has no
         # single matching source (it's all three lakes at once), so it's left unlinked.
         rate_source = {'harney': ('USGS gauge 02234000', OFFICIAL_SOURCES['harney_usgs']),
                        'monroe': ('USGS gauge 02234500', OFFICIAL_SOURCES['monroe_usgs']),
-                       'jesup': ("NOAA's gauge page for Lake Jesup (LKJF1)", OFFICIAL_SOURCES['jesup_noaa'])}
+                       'jesup': ("SJRWMD's gauge data for Lake Jesup", OFFICIAL_SOURCES['jesup_sjrwmd'])}
         for lk, fn in rate_imgs:
             if os.path.exists(f'{PROJECT_DIR}\\{fn}'):
                 alt = 'All three lakes' if lk == 'combined' else lk.capitalize()
@@ -399,7 +404,7 @@ def build_report_html(data, include_personal=True, nonce=''):
     height_imgs = [(lk, f'{lk}_height_7d.png') for lk in ('harney', 'jesup', 'monroe')]  # river-flow order
     height_source = {'harney': ('USGS gauge 02234000', OFFICIAL_SOURCES['harney_usgs']),
                       'monroe': ('USGS gauge 02234500', OFFICIAL_SOURCES['monroe_usgs']),
-                      'jesup': ("NOAA's gauge page for Lake Jesup (LKJF1)", OFFICIAL_SOURCES['jesup_noaa'])}
+                      'jesup': ("SJRWMD's gauge data for Lake Jesup", OFFICIAL_SOURCES['jesup_sjrwmd'])}
     if any(os.path.exists(f'{PROJECT_DIR}\\{fn}') for _, fn in height_imgs):
         trend_section += '\n  <h2 style="font-size:16px;margin:24px 0 4px;">Lake levels, past 7 days</h2>\n'
         for lk, fn in height_imgs:
