@@ -63,10 +63,15 @@ DASHBOARD_URL = 'https://jesup.wooleys.us/'  # the live GitHub Pages site (publi
 #     43103, confirmed live by the user directly: mdp.sjrwmd.com/general?...&stationId=43103#Water_
 #     Level) - SJRWMD, not NOAA, since that's literally where data_store.py's own Jesup series
 #     comes from (_JESUP_BASE's mdp.sjrwmd.com host) anyway. Its from/to query params are ABSOLUTE
-#     timestamps, not a relative "trailing N days" range like USGS's period=P7D, so this link's own
-#     default window will gradually go stale rather than always showing the last 7 days - accepted
-#     rather than guessing at an unverified relative-range URL variant for a page this project can't
-#     otherwise inspect (it's a JS single-page app WebFetch can't render).
+#     timestamps, not a relative "trailing N days" range like USGS's period=P7D (confirmed no
+#     documented relative-range alternative exists - this portal, "MyDistrictData," isn't the
+#     commercial Aquarius WebPortal product SJRWMD also runs separately at secure.sjrwmd.com/
+#     aqportal, and has no public docs of its own). FIXED a real bug from the first version of this
+#     link (hardcoded literal from/to dates, copied verbatim from the user's own one-time example -
+#     would have been "the last 7 days" only on the day it was written, then drifted further stale
+#     every day after) by computing fresh from/to values at RENDER time instead - see
+#     _jesup_sjrwmd_url() below, called fresh every time this module builds a report, the same way
+#     every other number on this page already gets refreshed each cycle.
 #   - Harney/Monroe's NWS-based forecast chart links to each gauge's own NWPS page (water.noaa.gov/
 #     gauges/<LID>) - "the page where you can see the forecasts," per explicit user request.
 #   - harney_correction.png/monroe_correction.png overlay real data directly onto an ARCHIVED COPY
@@ -77,12 +82,23 @@ DASHBOARD_URL = 'https://jesup.wooleys.us/'  # the live GitHub Pages site (publi
 OFFICIAL_SOURCES = {
     'harney_usgs': 'https://waterdata.usgs.gov/monitoring-location/USGS-02234000/#dataTypeId=continuous-00065-0&amp;period=P7D',
     'monroe_usgs': 'https://waterdata.usgs.gov/monitoring-location/USGS-02234500/#dataTypeId=continuous-00065-0&amp;period=P7D',
-    'jesup_sjrwmd': 'https://mdp.sjrwmd.com/general?from=20260810T215247&amp;to=20261210T215247&amp;stationId=43103#Water_Level',
     'harney_nws': 'https://water.noaa.gov/gauges/GENF1',
     'monroe_nws': 'https://water.noaa.gov/gauges/SNFF1',
     'harney_hefs': 'https://water.noaa.gov/resources/probabilistic/short_term/GENF1.shortrange.hefs.png',
     'monroe_hefs': 'https://water.noaa.gov/resources/probabilistic/short_term/SNFF1.shortrange.hefs.png',
 }
+
+def _jesup_sjrwmd_url():
+    """SJRWMD's MyDistrictData viewer for Jesup (station 43103) takes ABSOLUTE from/to timestamps,
+    not a relative "trailing N days" range - computed fresh here (now-7d .. now) every time a report
+    renders, rather than baked in as a static string, so the link's own window stays current every
+    cycle instead of reflecting whatever moment this code happened to be written. Format confirmed
+    directly against a real working link the user supplied: YYYYMMDDTHHMMSS, no separators."""
+    now = to_eastern(datetime.datetime.now(datetime.timezone.utc))
+    start = now - datetime.timedelta(days=7)
+    fmt = lambda dt: dt.strftime('%Y%m%dT%H%M%S')
+    return (f'https://mdp.sjrwmd.com/general?from={fmt(start)}&amp;to={fmt(now)}'
+            f'&amp;stationId=43103#Water_Level')
 
 def _source_link(label, url):
     """A small, visibly-a-link caption under a chart - deliberately not just an invisible <a> wrap
@@ -390,7 +406,7 @@ def build_report_html(data, include_personal=True, nonce=''):
         # single matching source (it's all three lakes at once), so it's left unlinked.
         rate_source = {'harney': ('USGS gauge 02234000', OFFICIAL_SOURCES['harney_usgs']),
                        'monroe': ('USGS gauge 02234500', OFFICIAL_SOURCES['monroe_usgs']),
-                       'jesup': ("SJRWMD's gauge data for Lake Jesup", OFFICIAL_SOURCES['jesup_sjrwmd'])}
+                       'jesup': ("SJRWMD's gauge data for Lake Jesup", _jesup_sjrwmd_url())}
         for lk, fn in rate_imgs:
             if os.path.exists(f'{PROJECT_DIR}\\{fn}'):
                 alt = 'All three lakes' if lk == 'combined' else lk.capitalize()
@@ -404,7 +420,7 @@ def build_report_html(data, include_personal=True, nonce=''):
     height_imgs = [(lk, f'{lk}_height_7d.png') for lk in ('harney', 'jesup', 'monroe')]  # river-flow order
     height_source = {'harney': ('USGS gauge 02234000', OFFICIAL_SOURCES['harney_usgs']),
                       'monroe': ('USGS gauge 02234500', OFFICIAL_SOURCES['monroe_usgs']),
-                      'jesup': ("SJRWMD's gauge data for Lake Jesup", OFFICIAL_SOURCES['jesup_sjrwmd'])}
+                      'jesup': ("SJRWMD's gauge data for Lake Jesup", _jesup_sjrwmd_url())}
     if any(os.path.exists(f'{PROJECT_DIR}\\{fn}') for _, fn in height_imgs):
         trend_section += '\n  <h2 style="font-size:16px;margin:24px 0 4px;">Lake levels, past 7 days</h2>\n'
         for lk, fn in height_imgs:

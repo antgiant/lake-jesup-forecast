@@ -245,7 +245,7 @@ footer{margin-top:2.5rem; font-size:0.78rem; color:var(--ink-muted); line-height
     <img src="harney_rate.png" data-dark-src="harney_rate_dark.png" alt="Harney rate of change" style="width:100%;display:block;margin-bottom:4px;border:1px solid var(--border);border-radius:10px;">
     <p class="source-link">Official source: <a href="https://waterdata.usgs.gov/monitoring-location/USGS-02234000/#dataTypeId=continuous-00065-0&amp;period=P7D">USGS gauge 02234000</a></p>
     <img src="jesup_rate.png" data-dark-src="jesup_rate_dark.png" alt="Jesup rate of change" style="width:100%;display:block;margin-bottom:4px;border:1px solid var(--border);border-radius:10px;">
-    <p class="source-link">Official source: <a href="https://mdp.sjrwmd.com/general?from=20260810T215247&amp;to=20261210T215247&amp;stationId=43103#Water_Level">SJRWMD's gauge data for Lake Jesup</a></p>
+    <p class="source-link">Official source: <a class="jesup-sjrwmd-link" href="https://mdp.sjrwmd.com/general?stationId=43103#Water_Level">SJRWMD's gauge data for Lake Jesup</a></p>
     <img src="monroe_rate.png" data-dark-src="monroe_rate_dark.png" alt="Monroe rate of change" style="width:100%;display:block;margin-bottom:4px;border:1px solid var(--border);border-radius:10px;">
     <p class="source-link">Official source: <a href="https://waterdata.usgs.gov/monitoring-location/USGS-02234500/#dataTypeId=continuous-00065-0&amp;period=P7D">USGS gauge 02234500</a></p>
     <img src="rate_combined.png" data-dark-src="rate_combined_dark.png" alt="All three lakes rate of change" style="width:100%;display:block;margin-bottom:12px;border:1px solid var(--border);border-radius:10px;">
@@ -255,7 +255,7 @@ footer{margin-top:2.5rem; font-size:0.78rem; color:var(--ink-muted); line-height
     <img src="harney_height_7d.png" data-dark-src="harney_height_7d_dark.png" alt="Harney level, past 7 days" style="width:100%;display:block;margin-bottom:4px;border:1px solid var(--border);border-radius:10px;">
     <p class="source-link">Official source: <a href="https://waterdata.usgs.gov/monitoring-location/USGS-02234000/#dataTypeId=continuous-00065-0&amp;period=P7D">USGS gauge 02234000</a></p>
     <img src="jesup_height_7d.png" data-dark-src="jesup_height_7d_dark.png" alt="Jesup level, past 7 days" style="width:100%;display:block;margin-bottom:4px;border:1px solid var(--border);border-radius:10px;">
-    <p class="source-link">Official source: <a href="https://mdp.sjrwmd.com/general?from=20260810T215247&amp;to=20261210T215247&amp;stationId=43103#Water_Level">SJRWMD's gauge data for Lake Jesup</a></p>
+    <p class="source-link">Official source: <a class="jesup-sjrwmd-link" href="https://mdp.sjrwmd.com/general?stationId=43103#Water_Level">SJRWMD's gauge data for Lake Jesup</a></p>
     <img src="monroe_height_7d.png" data-dark-src="monroe_height_7d_dark.png" alt="Monroe level, past 7 days" style="width:100%;display:block;margin-bottom:4px;border:1px solid var(--border);border-radius:10px;">
     <p class="source-link">Official source: <a href="https://waterdata.usgs.gov/monitoring-location/USGS-02234500/#dataTypeId=continuous-00065-0&amp;period=P7D">USGS gauge 02234500</a></p>
   </div>
@@ -1557,6 +1557,22 @@ document.getElementById('footer').innerHTML =
   `run wider for fast-moving systems and for storms with hyper-local rain concentration (e.g. ` +
   `Milton, 2024) that point rain gauges sample poorly &mdash; see the ` +
   `<a href="https://github.com/antgiant/lake-jesup-forecast#caveats">project notes</a> for the full caveats.`;
+
+// SJRWMD's MyDistrictData viewer (Jesup's own official source, station 43103) takes ABSOLUTE
+// from/to timestamps, not a relative "trailing N days" range - computed here at page-LOAD time
+// (now-7d .. now) rather than baked into the static HTML, so the link's own window stays current
+// on every visit instead of reflecting whichever moment this page happened to last be generated
+// (that moment is itself only every ~30 min, but a viewer could easily load a cached/older copy of
+// the page well after that - computing client-side is what actually guarantees "now" means now).
+// Format confirmed directly against a real working link the user supplied: YYYYMMDDTHHMMSS, no
+// separators.
+(function jesupSourceLink(){
+  const fmt = d => d.toISOString().slice(0, 19).replace(/[-:]/g, '');
+  const to = new Date();
+  const from = new Date(to.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const href = `https://mdp.sjrwmd.com/general?from=${fmt(from)}&to=${fmt(to)}&stationId=43103#Water_Level`;
+  document.querySelectorAll('a.jesup-sjrwmd-link').forEach(a => a.setAttribute('href', href));
+})();
 
 // Themed (light/dark) PNG charts - per explicit user request ("some of the charts are dark mode
 // aware and some are not"). The SVG charts above (chartNws/chartP2) already adapt live - they're
