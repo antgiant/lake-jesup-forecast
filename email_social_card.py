@@ -559,10 +559,24 @@ def send_email(data, recipients, include_personal=True):
         server.sendmail(outer['From'], recipients, outer.as_string())
 
 def send_push_notification(data, image_url=None):
-    """image_url: an HTTPS URL the Notify service can fetch itself - its imageUrl parameter is
-    not a file upload, so this is None until/unless the social card has a real public URL (no git
-    remote is configured for this repo, and the published dashboard artifact is private by
-    default) - see AGENTS.md for the open question."""
+    """image_url: an HTTPS URL the Notify service can fetch itself (its imageUrl parameter is not
+    a file upload) - defaults to the Wooley model social card at its now-real public dashboard URL
+    (DASHBOARD_URL + 'social_graphic.png'; the plain public card, no property thresholds - same
+    file the public email itself uses). This was the long-deferred AGENTS.md "image hosting" item,
+    blocked for a long time on having no public URL at all - resolved now that the dashboard is
+    genuinely public (jesup.wooleys.us), so the one remaining reason to pass image_url explicitly
+    is a caller overriding it (e.g. a future NWS-forced variant), not disabling it outright.
+
+    Checked the real getnotifyapp.com OpenAPI spec directly
+    (https://getnotifyapp.com/apidocs/openapi.json) for a tap-to-open/click-action/deep-link
+    parameter alongside imageUrl - confirmed /notify-group/{groupId} has none; imageUrl only
+    controls the image shown INSIDE an expanded notification, not what opens on tap. DASHBOARD_URL
+    is instead appended to the plain notification `body` text below (per explicit user request,
+    "if it supports it" - this is the closest the API actually gets): most push surfaces (iOS
+    Notification Center included) auto-detect a bare URL in notification text and make it
+    tappable/long-press-able even without a dedicated action field."""
+    if image_url is None:
+        image_url = f'{DASHBOARD_URL}social_graphic.png'
     # Same unified augmented_points() source as build_report_html() - see that function's own
     # comment for the real card-vs-email inconsistency this fixes.
     nws_forecast_pts = bsgd.forecast_points_for(data, 'nws')
@@ -600,6 +614,11 @@ def send_push_notification(data, image_url=None):
     else:
         body = (f"Peak {ft_in(overall_peak['median'])} around {fmt_date_weekday(overall_peak['date'])} "
                 f"· issued {fmt_date_short(data['nws_issued_harney'])}")
+    # Appended, not prepended - the height/peak summary is the actual news, the link is "go here
+    # for more." Plain bare URL (no markdown/HTML - this is a plain-text push body) so the OS's own
+    # URL auto-detection can still linkify it; see this function's own docstring for why this is
+    # the fallback rather than a dedicated tap-action field.
+    body += f' — {DASHBOARD_URL}'
     params = {'token': NOTIFY_TOKEN, 'title': 'Lake Jesup Forecast Update', 'body': body,
               'groupType': 'lake-jesup'}
     if image_url:
@@ -752,6 +771,9 @@ def publish_dashboard():
         raise RuntimeError(f'dashboard push failed: {result.stderr[-2000:]}')
     logging.info('published updated dashboard to GitHub Pages')
 
+def _issuance_key(harney_issued, monroe_issued):
+    return f'{harney_issued}|{monroe_issued}'
+
 def main():
     harney_issued, harney_latest_valid = fetch_forecast_summary('GENF1')
     monroe_issued, monroe_latest_valid = fetch_forecast_summary('SNFF1')
@@ -759,9 +781,20 @@ def main():
     state = load_state()
     mode = state.get('task_mode', 'active')  # matches this task's real current interval if unset
 
-    is_new = (state.get('harney_issued') != harney_issued or state.get('monroe_issued') != monroe_issued)
+    issuance_key = _issuance_key(harney_issued, monroe_issued)
+    is_new_issuance = (state.get('harney_issued') != harney_issued or state.get('monroe_issued') != monroe_issued)
+    # Resilience/partial-update recovery: a prior run for THIS SAME issuance can have crashed or
+    # failed partway through (a bad email send, a flaky git push, a Notify API outage) - `progress`
+    # tracks per-step completion for whichever issuance it was last saved against, so a resumed run
+    # picks up exactly where the last one left off instead of either silently doing nothing (if it
+    # relied solely on is_new_issuance, which only flips once a run fully finishes) or re-sending
+    # already-successful emails from scratch (if it just blindly reran everything). Keyed by the
+    # issuance pair itself, not trusted blindly, so leftover progress from a since-superseded
+    # issuance can never be mistaken for this one's.
+    saved_progress = state.get('progress')
+    is_resuming = bool(saved_progress) and saved_progress.get('issuance') == issuance_key and not saved_progress.get('complete')
 
-    if not is_new:
+    if not is_new_issuance and not is_resuming:
         logging.info('no new forecast issuance - nothing to do')
         latest_valid = max(v for v in (harney_latest_valid, monroe_latest_valid) if v is not None)
         if latest_valid < now and mode == 'active':
@@ -772,52 +805,103 @@ def main():
                              f'- switched scheduled task to once-daily checks')
         return
 
-    logging.info(f'new forecast detected (harney={harney_issued}, monroe={monroe_issued}) - regenerating card')
-    for step, args in (('build_fan_chart_data.py', []),
-                       # Splices the freshly-written fan_chart_data.json into the dashboard
-                       # artifact's own `const DATA` block - genuinely missing from this list until
-                       # caught here (build_everything.py, the manual one-off runner, had always
-                       # called it; this live scheduled path never did, so the published dashboard's
-                       # embedded data was only ever as fresh as the last manual run, not actually
-                       # refreshed every send as the "update GitHub Pages every email send" feature
-                       # was supposed to do).
-                       ('inject_fan_data.py', []),
-                       ('build_correction_charts.py', []),
-                       ('build_trend_charts.py', []), ('build_jeffrey_predictor.py', []),
-                       ('build_storm_overlay_charts.py', []),
-                       ('build_social_graphic_data.py', []), ('build_social_graphic_image.py', []),
-                       ('build_email_charts.py', []),
-                       # NWS-forced secondary cards for the email's own end-of-message comparison
-                       # section (see build_report_html's end_card_html) - easy to miss since
-                       # build_everything.py runs these same two steps a second time with 'nws' but
-                       # this script's own step list didn't, until caught here.
-                       ('build_social_graphic_data.py', ['nws']), ('build_social_graphic_image.py', ['nws'])):
-        result = subprocess.run([sys.executable, os.path.join(SCRIPT_DIR, step)] + args,
-                                 capture_output=True, text=True)
-        if result.returncode != 0:
-            logging.error(f'{step} {" ".join(args)} failed (exit {result.returncode}): {result.stderr[-2000:]}')
-            return  # don't email stale/partial data, and don't update state - retry next poll
+    if is_resuming:
+        progress = dict(saved_progress)
+        logging.info(f'resuming incomplete cycle for issuance (harney={harney_issued}, monroe={monroe_issued}) '
+                     f'- prior progress: {progress}')
+    else:
+        progress = {'issuance': issuance_key, 'charts_built': False, 'personal_email_sent': False,
+                    'public_email_sent': not PUBLIC_RECIPIENTS, 'dashboard_published': False,
+                    'push_sent': False, 'complete': False}
+        logging.info(f'new forecast detected (harney={harney_issued}, monroe={monroe_issued}) - regenerating card')
+
+    def _save_progress():
+        state['progress'] = progress
+        save_state(state)
+
+    if not progress['charts_built']:
+        for step, args in (('build_fan_chart_data.py', []),
+                           # Splices the freshly-written fan_chart_data.json into the dashboard
+                           # artifact's own `const DATA` block - genuinely missing from this list until
+                           # caught here (build_everything.py, the manual one-off runner, had always
+                           # called it; this live scheduled path never did, so the published dashboard's
+                           # embedded data was only ever as fresh as the last manual run, not actually
+                           # refreshed every send as the "update GitHub Pages every email send" feature
+                           # was supposed to do).
+                           ('inject_fan_data.py', []),
+                           ('build_correction_charts.py', []),
+                           ('build_trend_charts.py', []), ('build_jeffrey_predictor.py', []),
+                           ('build_storm_overlay_charts.py', []),
+                           ('build_social_graphic_data.py', []), ('build_social_graphic_image.py', []),
+                           ('build_email_charts.py', []),
+                           # NWS-forced secondary cards for the email's own end-of-message comparison
+                           # section (see build_report_html's end_card_html) - easy to miss since
+                           # build_everything.py runs these same two steps a second time with 'nws' but
+                           # this script's own step list didn't, until caught here.
+                           ('build_social_graphic_data.py', ['nws']), ('build_social_graphic_image.py', ['nws'])):
+            result = subprocess.run([sys.executable, os.path.join(SCRIPT_DIR, step)] + args,
+                                     capture_output=True, text=True)
+            if result.returncode != 0:
+                logging.error(f'{step} {" ".join(args)} failed (exit {result.returncode}): {result.stderr[-2000:]}')
+                _save_progress()  # charts_built still False - next run retries this whole chain
+                return
+        progress['charts_built'] = True
+        _save_progress()
 
     data = json.load(open(f'{PROJECT_DIR}\\fan_chart_data.json'))
-    send_email(data, PERSONAL_RECIPIENTS, include_personal=True)
-    logging.info(f'emailed personal report to {len(PERSONAL_RECIPIENTS)} recipient(s)')
-    if PUBLIC_RECIPIENTS:
+
+    # Email sends are NOT wrapped in try/except, deliberately: an email failure should still halt
+    # this run (same as before) rather than silently continuing to push/publish on stale intent -
+    # but each send is now gated on its own progress flag and saved immediately after, so a crash
+    # partway (e.g. personal succeeds, public throws) can never re-send the one that already went
+    # out on the next resumed run.
+    if not progress['personal_email_sent']:
+        send_email(data, PERSONAL_RECIPIENTS, include_personal=True)
+        logging.info(f'emailed personal report to {len(PERSONAL_RECIPIENTS)} recipient(s)')
+        progress['personal_email_sent'] = True
+        _save_progress()
+
+    if not progress['public_email_sent']:
         send_email(data, PUBLIC_RECIPIENTS, include_personal=False)
         logging.info(f'emailed public report to {len(PUBLIC_RECIPIENTS)} recipient(s)')
-    try:
-        send_push_notification(data)  # image_url=None for now - see send_push_notification's docstring
-    except Exception:
-        logging.exception('push notification failed (email already sent OK)')
-    try:
-        publish_dashboard()
-    except Exception:
-        logging.exception('dashboard publish failed (email already sent OK)')
+        progress['public_email_sent'] = True
+        _save_progress()
+
+    # Dashboard publish BEFORE the push notification, deliberately (per explicit user request) -
+    # the push notification's body links to the live dashboard and its imageUrl points at the
+    # social card hosted there (see send_push_notification's own docstring), so the git push needs
+    # to have actually landed first or that link/image would point at last cycle's stale content.
+    if not progress['dashboard_published']:
+        try:
+            publish_dashboard()
+            progress['dashboard_published'] = True
+        except Exception:
+            logging.exception('dashboard publish failed - will retry next poll')
+        _save_progress()
+
+    if not progress['push_sent']:
+        try:
+            send_push_notification(data)
+            progress['push_sent'] = True
+        except Exception:
+            logging.exception('push notification failed - will retry next poll')
+        _save_progress()
+
+    progress['complete'] = all(progress[k] for k in
+                                ('charts_built', 'personal_email_sent', 'public_email_sent',
+                                 'dashboard_published', 'push_sent'))
+    _save_progress()
 
     if mode != 'active':
         if set_task_interval(ACTIVE_INTERVAL_MIN):
             state['task_mode'] = 'active'
             logging.info('NWS issued a new forecast while dormant - switched scheduled task back to 30-minute checks')
 
+    # harney_issued/monroe_issued are updated unconditionally here (even if progress isn't fully
+    # complete) - a STALE issuance pair here is what would make is_new_issuance misfire on a later,
+    # genuinely-different issuance that happens to arrive before this one's progress finishes
+    # resolving; is_resuming (keyed off `progress`, not these fields) is what actually drives retry
+    # of an incomplete cycle, independent of this pair.
     state['harney_issued'] = harney_issued
     state['monroe_issued'] = monroe_issued
     save_state(state)
