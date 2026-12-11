@@ -293,7 +293,18 @@ if __name__ == '__main__':
     p2_pts_now = [{'date': p['date'], 'median': p['median']} for p in data['points_p2_full'] if p['source'] == 'personal2']
     save_p2_history(data['points_p2_full'][0]['date'], p2_pts_now)
 
-    vals = [p['median'] for p in points] + [p[k] for p in points if 'p05' in p for k in ('p05', 'p95')]
+    # Real bug, user-caught: the y-domain used to come from ONLY the currently-active model's own
+    # points, computed independently in each of this script's two per-cycle invocations ('personal2'
+    # and 'nws' are separate subprocess runs, each writing its own social_graphic_data*.json) - so
+    # the NWS and Wooley model social cards could end up on dramatically different scales whenever
+    # one model's own forecast band happened to be wider/narrower than the other's at that moment,
+    # even though the two cards are explicitly meant to sit side by side as a direct comparison (see
+    # email_social_card.py's end-of-email pairing). Both models' own forecast trajectories live in
+    # `data` regardless of which one this particular run is rendering, so the fix costs nothing
+    # extra to fetch - just include both in the domain calculation so every run (either model) lands
+    # on the identical y_min/y_max; which model's LINE actually gets drawn is unaffected.
+    both_models_pts = real_pts + forecast_points_for(data, 'nws') + forecast_points_for(data, 'personal2')
+    vals = [p['median'] for p in both_models_pts] + [p[k] for p in both_models_pts if 'p05' in p for k in ('p05', 'p95')]
     raw_min, raw_max = min(vals), max(vals)
     pad = (raw_max - raw_min) * 0.15 or 0.5
     y_min, y_max = raw_min - pad, raw_max + pad
