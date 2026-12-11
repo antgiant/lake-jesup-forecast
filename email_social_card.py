@@ -638,7 +638,7 @@ def send_email(data, recipients, include_personal=True):
         server.login(config['gmailUser'], config['gmailAppPassword'].replace(' ', ''))
         server.sendmail(outer['From'], recipients, outer.as_string())
 
-def _wait_for_live_image(url, max_wait=60, interval=5):
+def _wait_for_live_image(url, max_wait=300, interval=5):
     """Polls `url` with a plain GET (not HEAD - some CDNs/edge configs answer HEAD differently
     than the real GET a fetching client would issue, so HEAD succeeding wouldn't actually confirm
     what matters here) until it returns 200, up to max_wait seconds total. Returns False (never
