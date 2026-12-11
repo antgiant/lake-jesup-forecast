@@ -44,6 +44,46 @@ PROJECT_DIR = _pec.PROJECT_DIR
 EMAIL_CONFIG_PATH = _pec.EMAIL_CONFIG_PATH
 DASHBOARD_URL = 'https://jesup.wooleys.us/'  # the live GitHub Pages site (publish_dashboard()
                                               # below) - the email's own "Read online" link target
+
+# Official-source links - per explicit user request, every chart built from (or overlaid onto) a
+# government gauge/forecast now links to that same source's own public page, so a skeptical reader
+# can cross-check directly rather than take this project's own rendering on faith. Picked by
+# matching each chart to the SPECIFIC official source it's actually built from, not just "NOAA" in
+# general:
+#   - Harney/Monroe's plain height/rate charts (build_trend_charts.py) plot data_store.py's own raw
+#     USGS IV-service series (see data_store.py's waterservices.usgs.gov calls) - USGS's own
+#     monitoring-location page is the precise match, not NWS (whose gauge page also shows a
+#     forecast this specific chart doesn't). The #dataTypeId=continuous-00065-0&period=P7D fragment
+#     is USGS's own documented deep-link format (confirmed against a real USGS monitoring-location
+#     URL) for gage height (parameter 00065) over the trailing 7 days - the SAME window these height
+#     charts plot, per explicit user request ("ideally showing the same range").
+#   - Jesup has no USGS gauge of its own (see data_store.py's SJRWMD-sourced series) - LKJF1 is its
+#     own real, separate NOAA NWPS gauge page (confirmed live: "St. Johns River at Lake Jesup Outlet
+#     near Sanford"), observed-only (no NWS forecast product for Jesup - the whole reason this
+#     project exists), which makes it the better match over SJRWMD's own data portal (mdp.sjrwmd.
+#     com), which turned out to be a JS-rendered internal data API with no clean human-facing page.
+#   - Harney/Monroe's NWS-based forecast chart links to each gauge's own NWPS page (water.noaa.gov/
+#     gauges/<LID>) - "the page where you can see the forecasts," per explicit user request.
+#   - harney_correction.png/monroe_correction.png overlay real data directly onto an ARCHIVED COPY
+#     of NOAA's own short-range HEFS probabilistic chart (see build_correction_charts.py's
+#     render_png_overlay) - that exact archived snapshot isn't hosted anywhere publicly (only this
+#     project's own local archive), so these link to the LATEST live version of that same chart
+#     instead, per explicit user instruction ("the latest if that version isn't linkable").
+OFFICIAL_SOURCES = {
+    'harney_usgs': 'https://waterdata.usgs.gov/monitoring-location/USGS-02234000/#dataTypeId=continuous-00065-0&amp;period=P7D',
+    'monroe_usgs': 'https://waterdata.usgs.gov/monitoring-location/USGS-02234500/#dataTypeId=continuous-00065-0&amp;period=P7D',
+    'jesup_noaa': 'https://water.noaa.gov/gauges/LKJF1',
+    'harney_nws': 'https://water.noaa.gov/gauges/GENF1',
+    'monroe_nws': 'https://water.noaa.gov/gauges/SNFF1',
+    'harney_hefs': 'https://water.noaa.gov/resources/probabilistic/short_term/GENF1.shortrange.hefs.png',
+    'monroe_hefs': 'https://water.noaa.gov/resources/probabilistic/short_term/SNFF1.shortrange.hefs.png',
+}
+
+def _source_link(label, url):
+    """A small, visibly-a-link caption under a chart - deliberately not just an invisible <a> wrap
+    around the <img> (easy for an email reader to miss entirely that the image is clickable)."""
+    return (f'<p style="font-size:11px;color:#8793a6;margin:2px 0 8px;">Official source: '
+            f'<a href="{url}" style="color:#2a78d6;">{label}</a></p>')
 # Where this script (and the rest of the pipeline's own code) actually lives - every pipeline step
 # below is invoked by its full path here, not a bare name relying on cwd, since each step's own
 # file I/O is independently anchored to its own location (see each script's own DASHBOARD_DIR) and
@@ -314,8 +354,10 @@ def build_report_html(data, include_personal=True, nonce=''):
         correction_section += f"""
   <h2 style="font-size:16px;margin:24px 0 4px;">How NWS corrected itself this cycle</h2>
   <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;margin:0 0 8px;">Lake Harney and Lake Monroe are NWS's own raw gauge forecasts, straight from NOAA - before any translation or bias correction this project applies. Comparing the previous cycle's forecast against what actually happened, and against the brand-new forecast, shows where NWS was right or wrong last cycle and how much (or little) it adjusted in response.</p>
-  <img src="{cid('chart_harney_correction')}" alt="Harney: previous forecast vs actual vs new forecast" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
-  <img src="{cid('chart_monroe_correction')}" alt="Monroe: previous forecast vs actual vs new forecast" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
+  <img src="{cid('chart_harney_correction')}" alt="Harney: previous forecast vs actual vs new forecast" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:4px;">
+  {_source_link("NOAA's live short-range HEFS chart for Harney", OFFICIAL_SOURCES['harney_hefs'])}
+  <img src="{cid('chart_monroe_correction')}" alt="Monroe: previous forecast vs actual vs new forecast" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:4px;">
+  {_source_link("NOAA's live short-range HEFS chart for Monroe", OFFICIAL_SOURCES['monroe_hefs'])}
 """
     # The Wooley model's own previous-vs-actual-vs-new chart (build_correction_charts.py) - unlike the
     # Harney/Monroe charts above, there's no property data in a Jesup-level forecast-vs-actual
@@ -338,19 +380,33 @@ def build_report_html(data, include_personal=True, nonce=''):
     if any(os.path.exists(f'{PROJECT_DIR}\\{fn}') for _, fn in rate_imgs):
         trend_section += ('\n  <h2 style="font-size:16px;margin:24px 0 4px;">Rate of change (smoothed)</h2>\n'
                            '  <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;margin:0 0 8px;">Each line averages at least 3 consecutive raw readings to cut through normal sensor noise, without resampling into a coarser time window - every point stays at the source\'s own native resolution. Lake Jesup\'s own chart also marks the initial rate of rise reached at the start of each named historical storm already tracked on this project\'s dashboard.</p>\n')
+        # Per-lake official-source link (USGS for Harney/Monroe, NOAA's own LKJF1 gauge page for
+        # Jesup - see OFFICIAL_SOURCES' own comment for why each was picked) - 'combined' has no
+        # single matching source (it's all three lakes at once), so it's left unlinked.
+        rate_source = {'harney': ('USGS gauge 02234000', OFFICIAL_SOURCES['harney_usgs']),
+                       'monroe': ('USGS gauge 02234500', OFFICIAL_SOURCES['monroe_usgs']),
+                       'jesup': ("NOAA's gauge page for Lake Jesup (LKJF1)", OFFICIAL_SOURCES['jesup_noaa'])}
         for lk, fn in rate_imgs:
             if os.path.exists(f'{PROJECT_DIR}\\{fn}'):
                 alt = 'All three lakes' if lk == 'combined' else lk.capitalize()
                 trend_section += (f'  <img src="{cid(f"chart_{lk}_rate")}" alt="{alt} rate of change" '
-                                   f'style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">\n')
+                                   f'style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:4px;">\n')
+                if lk in rate_source:
+                    trend_section += f'  {_source_link(*rate_source[lk])}\n'
+                else:
+                    trend_section += '  <div style="margin-bottom:8px;"></div>\n'
 
     height_imgs = [(lk, f'{lk}_height_7d.png') for lk in ('harney', 'jesup', 'monroe')]  # river-flow order
+    height_source = {'harney': ('USGS gauge 02234000', OFFICIAL_SOURCES['harney_usgs']),
+                      'monroe': ('USGS gauge 02234500', OFFICIAL_SOURCES['monroe_usgs']),
+                      'jesup': ("NOAA's gauge page for Lake Jesup (LKJF1)", OFFICIAL_SOURCES['jesup_noaa'])}
     if any(os.path.exists(f'{PROJECT_DIR}\\{fn}') for _, fn in height_imgs):
         trend_section += '\n  <h2 style="font-size:16px;margin:24px 0 4px;">Lake levels, past 7 days</h2>\n'
         for lk, fn in height_imgs:
             if os.path.exists(f'{PROJECT_DIR}\\{fn}'):
                 trend_section += (f'  <img src="{cid(f"chart_{lk}_height_7d")}" alt="{lk.capitalize()} level, past 7 days" '
-                                   f'style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">\n')
+                                   f'style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:4px;">\n'
+                                   f'  {_source_link(*height_source[lk])}\n')
 
     predictor_section = ''
     if os.path.exists(f'{PROJECT_DIR}\\jeffrey_predictor.png'):
@@ -400,7 +456,8 @@ def build_report_html(data, include_personal=True, nonce=''):
   <img src="{cid(f'chart_compare{suffix}')}" alt="Compare the two forecasts" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:20px;">
 
   <h2 style="font-size:16px;margin:20px 0 4px;">NWS-based forecast</h2>
-  <img src="{cid(f'chart_nws{suffix}')}" alt="NWS-based forecast chart" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
+  <img src="{cid(f'chart_nws{suffix}')}" alt="NWS-based forecast chart" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:4px;">
+  <p style="font-size:11px;color:#8793a6;margin:2px 0 8px;">See NWS's own forecast: <a href="{OFFICIAL_SOURCES['harney_nws']}" style="color:#2a78d6;">Harney</a> &middot; <a href="{OFFICIAL_SOURCES['monroe_nws']}" style="color:#2a78d6;">Monroe</a></p>
   <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;">{nws_summary}</p>
   {nws_overlay_img}
   <h2 style="font-size:16px;margin:20px 0 4px;">Wooley model</h2>
