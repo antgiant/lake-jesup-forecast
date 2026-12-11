@@ -638,6 +638,26 @@ def send_email(data, recipients, include_personal=True):
         server.login(config['gmailUser'], config['gmailAppPassword'].replace(' ', ''))
         server.sendmail(outer['From'], recipients, outer.as_string())
 
+def _wait_for_live_image(url, max_wait=60, interval=5):
+    """Polls `url` with a plain GET (not HEAD - some CDNs/edge configs answer HEAD differently
+    than the real GET a fetching client would issue, so HEAD succeeding wouldn't actually confirm
+    what matters here) until it returns 200, up to max_wait seconds total. Returns False (never
+    raises) if it never does - the caller's job, not this function's, to decide what "no image"
+    means for the send that was waiting on it."""
+    import time
+    deadline = time.monotonic() + max_wait
+    while True:
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                if r.status == 200:
+                    return True
+        except Exception:
+            pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(interval)
+
 def send_push_notification(data, image_url=None):
     """image_url: an HTTPS URL the Notify service can fetch itself (its imageUrl parameter is not
     a file upload) - defaults to the Wooley model social card at its now-real public dashboard URL
@@ -657,6 +677,18 @@ def send_push_notification(data, image_url=None):
     tappable/long-press-able even without a dedicated action field."""
     if image_url is None:
         image_url = f'{DASHBOARD_URL}social_graphic.png'
+        # Real bug, user-caught: the FIRST real send after publish_dashboard()+send_push_notification()
+        # were reordered fired its push only ~1 SECOND after the git push returned - that confirms
+        # the commit landed on GitHub's side, but GitHub Pages' own CDN deploy (even with no Jekyll
+        # build needed, per .nojekyll) still isn't instant, and the notification went out with no
+        # image attached, not a stale one - consistent with the Notify service's own fetch of this
+        # URL failing outright (a timing 404, or hitting its own fetch timeout) rather than serving
+        # last cycle's cached file. _wait_for_live_image() gives the CDN a real chance to catch up
+        # before firing, but never blocks the push itself past max_wait - a slow/broken image check
+        # should cost this one notification's image, never delay or lose the notification's text.
+        if not _wait_for_live_image(image_url):
+            logging.warning(f'social card image not confirmed live after waiting - sending push without it: {image_url}')
+            image_url = None
     # Same unified augmented_points() source as build_report_html() - see that function's own
     # comment for the real card-vs-email inconsistency this fixes.
     nws_forecast_pts = bsgd.forecast_points_for(data, 'nws')
