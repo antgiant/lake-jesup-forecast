@@ -86,7 +86,9 @@ OFFICIAL_SOURCES = {
     'monroe_nws': 'https://water.noaa.gov/gauges/SNFF1',
     'harney_hefs': 'https://water.noaa.gov/resources/probabilistic/short_term/GENF1.shortrange.hefs.png',
     'monroe_hefs': 'https://water.noaa.gov/resources/probabilistic/short_term/SNFF1.shortrange.hefs.png',
+    'navd88': 'https://en.wikipedia.org/wiki/North_American_Vertical_Datum_of_1988',
 }
+NAVD88_LINK = f'<a href="{OFFICIAL_SOURCES["navd88"]}" style="color:#2a78d6;">NAVD88</a>'
 
 def _jesup_sjrwmd_url():
     """SJRWMD's MyDistrictData viewer for Jesup (station 43103) takes ABSOLUTE from/to timestamps,
@@ -301,11 +303,11 @@ def build_report_html(data, include_personal=True, nonce=''):
     # row per model (NWS, Wooley model) instead of collapsing to whichever is higher, since which
     # one is higher is itself useful information, not just noise to be hidden.
     stats = [
-        ('Harney now', ft_in(data['last_harney'], 2), 'USGS 02234000 · NAVD88'),
+        ('Harney now', ft_in(data['last_harney'], 2), f'USGS 02234000 · {NAVD88_LINK}'),
         ('Jesup now', ft_in(observed['median'], 2),
          _fmt_last_jesup_time(data['last_jesup_time']) +
          (' · estimated (gauge offline, Harney+Monroe formula)' if data.get('jesup_is_estimated') else '')),
-        ('Monroe now', ft_in(data['last_monroe'], 2), 'USGS 02234500 · NAVD88'),
+        ('Monroe now', ft_in(data['last_monroe'], 2), f'USGS 02234500 · {NAVD88_LINK}'),
         # No "observed"/"crested"/"projected" verb in the subtext itself - the label alone
         # ("so far (receding)" vs "projected crest") carries that claim. Needed because nws_peak_
         # past/p2_peak_past can be true via the negligible-rise branch, where the peak's own point
@@ -457,7 +459,7 @@ def build_report_html(data, include_personal=True, nonce=''):
 """
 
     byline = (f"Generated <b>{fmt_date_short(data['generated_at'])}</b> from live USGS/NOAA/SJRWMD data &middot; "
-              f"NWS guidance issued {fmt_date_short(data['nws_issued_harney'])} &middot; all elevations <b>NAVD88</b> "
+              f"NWS guidance issued {fmt_date_short(data['nws_issued_harney'])} &middot; all elevations <b>{NAVD88_LINK}</b> "
               f"&middot; all times Eastern")
 
     update_times = (f"NWS guidance issued <b>{fmt_date_short(data['nws_issued_harney'])}</b> &middot; "

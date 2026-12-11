@@ -245,7 +245,7 @@ footer{margin-top:2.5rem; font-size:0.78rem; color:var(--ink-muted); line-height
     <img src="harney_rate.png" data-dark-src="harney_rate_dark.png" alt="Harney rate of change" style="width:100%;display:block;margin-bottom:4px;border:1px solid var(--border);border-radius:10px;">
     <p class="source-link">Official source: <a href="https://waterdata.usgs.gov/monitoring-location/USGS-02234000/#dataTypeId=continuous-00065-0&amp;period=P7D">USGS gauge 02234000</a></p>
     <img src="jesup_rate.png" data-dark-src="jesup_rate_dark.png" alt="Jesup rate of change" style="width:100%;display:block;margin-bottom:4px;border:1px solid var(--border);border-radius:10px;">
-    <p class="source-link">Official source: <a class="jesup-sjrwmd-link" href="https://mdp.sjrwmd.com/general?stationId=43103#Water_Level">SJRWMD's gauge data for Lake Jesup</a></p>
+    <p class="source-link">Official source: <a class="jesup-sjrwmd-link" href="https://mdp.sjrwmd.com/general?from=20261203T221454&amp;to=20261210T221454&amp;stationId=43103#Water_Level">SJRWMD's gauge data for Lake Jesup</a></p>
     <img src="monroe_rate.png" data-dark-src="monroe_rate_dark.png" alt="Monroe rate of change" style="width:100%;display:block;margin-bottom:4px;border:1px solid var(--border);border-radius:10px;">
     <p class="source-link">Official source: <a href="https://waterdata.usgs.gov/monitoring-location/USGS-02234500/#dataTypeId=continuous-00065-0&amp;period=P7D">USGS gauge 02234500</a></p>
     <img src="rate_combined.png" data-dark-src="rate_combined_dark.png" alt="All three lakes rate of change" style="width:100%;display:block;margin-bottom:12px;border:1px solid var(--border);border-radius:10px;">
@@ -255,7 +255,7 @@ footer{margin-top:2.5rem; font-size:0.78rem; color:var(--ink-muted); line-height
     <img src="harney_height_7d.png" data-dark-src="harney_height_7d_dark.png" alt="Harney level, past 7 days" style="width:100%;display:block;margin-bottom:4px;border:1px solid var(--border);border-radius:10px;">
     <p class="source-link">Official source: <a href="https://waterdata.usgs.gov/monitoring-location/USGS-02234000/#dataTypeId=continuous-00065-0&amp;period=P7D">USGS gauge 02234000</a></p>
     <img src="jesup_height_7d.png" data-dark-src="jesup_height_7d_dark.png" alt="Jesup level, past 7 days" style="width:100%;display:block;margin-bottom:4px;border:1px solid var(--border);border-radius:10px;">
-    <p class="source-link">Official source: <a class="jesup-sjrwmd-link" href="https://mdp.sjrwmd.com/general?stationId=43103#Water_Level">SJRWMD's gauge data for Lake Jesup</a></p>
+    <p class="source-link">Official source: <a class="jesup-sjrwmd-link" href="https://mdp.sjrwmd.com/general?from=20261203T221454&amp;to=20261210T221454&amp;stationId=43103#Water_Level">SJRWMD's gauge data for Lake Jesup</a></p>
     <img src="monroe_height_7d.png" data-dark-src="monroe_height_7d_dark.png" alt="Monroe level, past 7 days" style="width:100%;display:block;margin-bottom:4px;border:1px solid var(--border);border-radius:10px;">
     <p class="source-link">Official source: <a href="https://waterdata.usgs.gov/monitoring-location/USGS-02234500/#dataTypeId=continuous-00065-0&amp;period=P7D">USGS gauge 02234500</a></p>
   </div>
@@ -294,7 +294,7 @@ footer{margin-top:2.5rem; font-size:0.78rem; color:var(--ink-muted); line-height
     <summary>View the underlying data as a table</summary>
     <div class="scroll-x">
       <table class="data" id="dataTable">
-        <caption>Every forecast point from both methods, combined. All elevations in NAVD88.</caption>
+        <caption>Every forecast point from both methods, combined. All elevations in <a href="https://en.wikipedia.org/wiki/North_American_Vertical_Datum_of_1988">NAVD88</a>.</caption>
       </table>
     </div>
   </details>
@@ -1337,10 +1337,11 @@ const nwsMax = DATA.nws_max_days;
 const nwsSeries = allPoints.filter(p=>p.source==='observed'||p.source==='nws');
 const p2Series = DATA.points_p2_full;
 
+const NAVD88_LINK = '<a href="https://en.wikipedia.org/wiki/North_American_Vertical_Datum_of_1988">NAVD88</a>';
 document.getElementById('byline').innerHTML =
   `Generated <b>${fmtDate(DATA.generated_at)}</b> from live USGS/NOAA/SJRWMD data &middot; ` +
   `NWS guidance issued ${fmtDate(DATA.nws_issued_harney)} &middot; ` +
-  `all elevations <b>NAVD88</b>`;
+  `all elevations <b>${NAVD88_LINK}</b>`;
 document.getElementById('nwsHorizonNote').textContent = nwsMax.toFixed(0);
 
 function peakOf(points){ return points.reduce((a,b)=> b.median>a.median? b:a, points[0]); }
@@ -1350,8 +1351,8 @@ const overallPeak = nwsPeak.median>=p2Peak.median ? nwsPeak : p2Peak;
 
 const stats = [
   {label:'Jesup now', value:observed.median.toFixed(2)+' ft', sub:new Date(DATA.last_jesup_time).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})},
-  {label:'Harney now', value:DATA.last_harney.toFixed(2)+' ft', sub:'USGS 02234000 · NAVD88'},
-  {label:'Monroe now', value:DATA.last_monroe.toFixed(2)+' ft', sub:'USGS 02234500 · NAVD88'},
+  {label:'Harney now', value:DATA.last_harney.toFixed(2)+' ft', sub:`USGS 02234000 · ${NAVD88_LINK}`},
+  {label:'Monroe now', value:DATA.last_monroe.toFixed(2)+' ft', sub:`USGS 02234500 · ${NAVD88_LINK}`},
   {label:'Highest projected crest', value:overallPeak.median.toFixed(2)+' ft', sub:fmtDateWeekday(overallPeak.date)},
 ];
 document.getElementById('statRow').innerHTML = stats.map(s=>
@@ -1542,7 +1543,9 @@ const tableRows = [...allPoints.filter(p=>p.source!=='personal2'),
                     ...p2Series.filter(p=>p.source==='personal2')]
   .sort((a,b)=>a.days_ahead-b.days_ahead);
 const tbl = document.getElementById('dataTable');
-let thead = '<thead><tr><th>Date</th><th>Days out</th><th>Method</th><th>5%</th><th>25%</th><th>Median</th><th>75%</th><th>95%</th><th>Harney (NAVD88)</th><th>Monroe (NAVD88)</th></tr></thead>';
+let thead = '<thead><tr><th>Date</th><th>Days out</th><th>Method</th><th>5%</th><th>25%</th><th>Median</th><th>75%</th><th>95%</th>' +
+  '<th>Harney (<a href="https://en.wikipedia.org/wiki/North_American_Vertical_Datum_of_1988" style="color:inherit;text-decoration:underline;">NAVD88</a>)</th>' +
+  '<th>Monroe (<a href="https://en.wikipedia.org/wiki/North_American_Vertical_Datum_of_1988" style="color:inherit;text-decoration:underline;">NAVD88</a>)</th></tr></thead>';
 let rows = tableRows.map(p=>{
   const m = p.source==='personal2'?'Wooley model':(p.source==='observed'?'observed':'NWS');
   const f = v => v===undefined?'&ndash;':v.toFixed(2);
