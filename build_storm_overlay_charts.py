@@ -28,11 +28,13 @@ import backtest_personal2 as bt
 import build_email_charts as bec
 import data_store as ds
 import fetch_rvf_history as rvf
-from baked_personal2_coefficients import (
-    WEK_BETA_STORM, SURGE_BETA_H_STORM, SURGE_BETA_M_STORM, HARNEY_BETA_STORM, MONROE_BETA_STORM,
-    WEK_BETA_ORDINARY, SURGE_BETA_H_ORDINARY, SURGE_BETA_M_ORDINARY, HARNEY_BETA_ORDINARY, MONROE_BETA_ORDINARY,
-)
 from build_jeffrey_predictor import ONSET_STATE_PATH, ONSET_STATE_MAX_GAP_DAYS
+
+# Same path predict_jesup_personal2.py's own archiving writes to (see that file's
+# _archive_trajectory()) - duplicated, not imported, per this project's small-independent-copy
+# convention (that module does real network fetching at call time; importing it just for one path
+# constant isn't worth the coupling).
+P2_TRAJECTORY_ARCHIVE_PATH = os.path.join(ds.FORECAST_DIR, 'p2_trajectory_archive.json')
 
 DASHBOARD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'dashboard')
 NWS_PNG = os.path.join(DASHBOARD_DIR, 'storm_overlay_nws.png')
@@ -43,10 +45,6 @@ ALL_PNGS = (NWS_PNG, WOOLEY_PNG, BOTH_PNG,
             os.path.join(DASHBOARD_DIR, 'storm_overlay_wooley_dark.png'),
             os.path.join(DASHBOARD_DIR, 'storm_overlay_both_dark.png'))
 
-MAX_HORIZON_STEPS = 32
-DAY1_STEPS = 4
-BLEND_LOW, BLEND_HIGH = 0.1, 0.5
-BIAS_HALF_LIFE_DAYS = 8.0
 NWS_COLOR = bec.NWS_LINE
 P2_COLOR = bec.P2_LINE
 ACTUAL_COLOR = (191, 42, 42)  # same "actual" red build_correction_charts.py's own charts use
@@ -68,45 +66,39 @@ def _current_event_onset():
         return None
     return datetime.date.fromisoformat(state['onset'])
 
-def decayed_bias(bias, k):
-    return bias * 0.5 ** ((k / 4) / BIAS_HALF_LIFE_DAYS)
+def _load_p2_trajectory_archive():
+    try:
+        return json.load(open(P2_TRAJECTORY_ARCHIVE_PATH))
+    except FileNotFoundError:
+        return {}
 
-def nearest_key(series, target):
-    candidates = [d for d in series if abs((d - target).total_seconds()) <= 12 * 3600]
-    if not candidates:
-        raise ValueError(f'no data near {target}')
-    return min(candidates, key=lambda d: abs((d - target).total_seconds()))
+def archived_p2_trajectory(issue_dt, archive, tolerance_hours=18):
+    """[(target_dt, value), ...] for the archived trajectory nearest issue_dt (within tolerance),
+    or None if nothing was ever archived that close.
 
-def p2_trajectory(issue_dt):
-    """Full production regime-hybrid + bias-decayed Jesup trajectory from issue_dt, using the
-    frozen baked coefficients - exactly what predict_jesup_personal2.py would have printed if run
-    live at that exact moment. Identical to build_2026_retrospective.py's own version (see that
-    script for the full reasoning on why the FROZEN baked coefficients are what make this
-    leakage-free)."""
-    storm = bt.is_storm_regime(issue_dt)
-    bias = bt.live_bias(issue_dt)
-    if bias is None:
+    Per explicit user correction: the Wooley model's "future" bump driven by a real, newly-updated
+    rain forecast didn't show up anywhere in this chart's own historical lines, even for an
+    issuance recent enough that its own ~8-day horizon should have reached far enough to see it
+    coming. Root cause: the RETROSPECTIVE RECONSTRUCTION this replaced (predict_ahead() against
+    backtest_personal2.py's own REAL/OBSERVED rain series) has no way to know what the live NOAA
+    QPF forecast actually said at some past issue_dt for days that, as of TODAY, haven't happened
+    yet - it silently treated those not-yet-real days as zero future rain, understating every
+    historical line's own "future" portion rather than reproducing what that forecast actually
+    said. Rather than archive the live QPF forecast too and hybrid-reconstruct from it (the fix
+    first proposed), this instead archives the REAL, ALREADY-COMPUTED trajectory every live cycle
+    produces (see predict_jesup_personal2.py's own _archive_trajectory()) and shows that directly -
+    exact by construction, no reconstruction/leakage question possible, at the cost of only
+    covering cycles from whenever this feature shipped onward (same forward-only limitation either
+    fix would have had)."""
+    best_key, best_diff = None, None
+    for key in archive:
+        key_dt = datetime.datetime.fromisoformat(key)
+        diff = abs((key_dt - issue_dt).total_seconds())
+        if diff <= tolerance_hours * 3600 and (best_diff is None or diff < best_diff):
+            best_key, best_diff = key, diff
+    if best_key is None:
         return None
-    traj = []
-    for k in range(1, MAX_HORIZON_STEPS + 1):
-        h_ord = bt.predict_ahead(HARNEY_BETA_ORDINARY[k], bt.harney, issue_dt, k, WEK_BETA_ORDINARY[k], SURGE_BETA_H_ORDINARY[k])
-        h_st = bt.predict_ahead(HARNEY_BETA_STORM[k], bt.harney, issue_dt, k, WEK_BETA_STORM[k], SURGE_BETA_H_STORM[k])
-        m_ord = bt.predict_ahead(MONROE_BETA_ORDINARY[k], bt.monroe, issue_dt, k, WEK_BETA_ORDINARY[k], SURGE_BETA_M_ORDINARY[k])
-        m_st = bt.predict_ahead(MONROE_BETA_STORM[k], bt.monroe, issue_dt, k, WEK_BETA_STORM[k], SURGE_BETA_M_STORM[k])
-        if None in (h_ord, h_st, m_ord, m_st):
-            continue
-        if k <= DAY1_STEPS:
-            blend = 1.0 if storm else 0.0
-        else:
-            h_now, m_now = bt.harney.get(issue_dt), bt.monroe.get(issue_dt)
-            severity = max(abs(h_ord - h_now), abs(m_ord - m_now))
-            blend = 0.0 if severity <= BLEND_LOW else (
-                1.0 if severity >= BLEND_HIGH else (severity - BLEND_LOW) / (BLEND_HIGH - BLEND_LOW))
-        h = blend * h_st + (1 - blend) * h_ord
-        m = blend * m_st + (1 - blend) * m_ord
-        j = bt.jesup_translate(h, m) + decayed_bias(bias, k)
-        traj.append((issue_dt + k * bt.STEP, j))
-    return traj
+    return best_key, [(datetime.datetime.fromisoformat(dt_str), v) for dt_str, v in archive[best_key]]
 
 def nws_trajectory(issuance):
     """issuance: one dict from fetch_rvf_history.fetch_window(). Identical to
@@ -189,16 +181,14 @@ def main():
     rvf_issuances = rvf.fetch_window(onset - datetime.timedelta(days=1), today)
     print(f'  {len(rvf_issuances)} RVFMLB issuances fetched')
 
+    p2_archive = _load_p2_trajectory_archive()
     p2_entries, nws_entries = [], []  # each: (issue_dt, points)
     for cand in issue_candidates:
-        try:
-            p2_issue_dt = nearest_key(bt.harney, cand)
-            traj = p2_trajectory(p2_issue_dt)
-            if traj:
-                pts = [{'days_ahead': days_ahead(dt), 'median': v} for dt, v in traj]
-                p2_entries.append((p2_issue_dt, pts))
-        except ValueError:
-            pass
+        match = archived_p2_trajectory(cand, p2_archive)
+        if match:
+            matched_key, traj = match
+            pts = [{'days_ahead': days_ahead(dt), 'median': v} for dt, v in traj]
+            p2_entries.append((datetime.datetime.fromisoformat(matched_key), pts))
 
         nearby = sorted((iss for iss in rvf_issuances if abs((iss['issued_utc'] - cand).total_seconds()) <= 18 * 3600),
                         key=lambda iss: abs((iss['issued_utc'] - cand).total_seconds()))

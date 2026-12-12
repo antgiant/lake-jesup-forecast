@@ -197,7 +197,7 @@ Known simplification: Wekiva-basin rainfall reuses the Sanford (SFB) ASOS statio
 
 Usage: python predict_jesup_personal2.py
 """
-import json, datetime, urllib.request, urllib.error, re, time
+import json, datetime, os, urllib.request, urllib.error, re, time
 import concurrent.futures
 import predict_jesup_crest as p1  # reuse BETA0/.../predict() - the translation must never drift
 import fetch_asos_6h
@@ -210,6 +210,12 @@ from baked_personal2_coefficients import (
 
 STEP = datetime.timedelta(hours=6)
 MAX_HORIZON_STEPS = 32  # 8 days - truncated from 14 (56 steps); see module docstring
+
+# Same path build_storm_overlay_charts.py's own read side loads from (see that file's
+# archived_p2_trajectory()) - duplicated, not imported, per this project's
+# small-independent-copy convention.
+P2_TRAJECTORY_ARCHIVE_PATH = os.path.join(ds.FORECAST_DIR, 'p2_trajectory_archive.json')
+P2_TRAJECTORY_ARCHIVE_RETENTION_DAYS = 60
 SURGE_LAG_STEPS = 20
 TREND_LOOKBACK_STEPS = 4
 TRAILING_STEPS = 56
@@ -671,7 +677,26 @@ def personal2_forecast(max_horizon_steps=MAX_HORIZON_STEPS, bias=None):
         print('  Independent cross-check against both the NWS-based forecast and Personal 1.0 -')
         print('  better general accuracy, but NOT uniformly better at storm crests (see this')
         print('  file\'s docstring). Where all three disagree, that disagreement is informative.')
+        _archive_trajectory(today, traj)
     return traj, today
+
+def _archive_trajectory(today, traj):
+    """Archives this cycle's own REAL computed trajectory - what the live model actually said, not
+    a later reconstruction - so build_storm_overlay_charts.py can show real historical predictions
+    directly instead of reconstructing them. Per explicit user request/simplification: a
+    retrospective reconstruction (predict_ahead() against backtest_personal2.py's real-observed-
+    rain series) can't know what the live NOAA QPF forecast actually said at some past issue_dt for
+    days that, as of today, haven't happened yet - it silently understates that forecast's own
+    future portion. Saving the real thing every cycle sidesteps that leakage question entirely, at
+    the cost of only covering cycles from whenever this shipped onward."""
+    try:
+        archive = json.load(open(P2_TRAJECTORY_ARCHIVE_PATH))
+    except FileNotFoundError:
+        archive = {}
+    archive[today.isoformat()] = [[(today + k * STEP).isoformat(), j_k] for k, h_k, m_k, j_k, severity in traj]
+    cutoff = today - datetime.timedelta(days=P2_TRAJECTORY_ARCHIVE_RETENTION_DAYS)
+    archive = {k: v for k, v in archive.items() if datetime.datetime.fromisoformat(k) >= cutoff}
+    json.dump(archive, open(P2_TRAJECTORY_ARCHIVE_PATH, 'w'))
 
 
 if __name__ == '__main__':
