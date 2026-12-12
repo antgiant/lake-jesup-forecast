@@ -235,22 +235,31 @@ def main():
     p2_shades_dark = _shade_ramp(P2_COLOR, len(p2_entries), dark_v=0.78, light_s_scale=0.7)
     nws_shades_dark = _shade_ramp(NWS_COLOR, len(nws_entries), dark_v=0.78, light_s_scale=0.7)
 
+    # Actual drawn LAST in each series list, not first - per explicit user report, draw_chart draws
+    # series in list order (later ones painting over earlier ones wherever they overlap), so with
+    # actual first, every forecast-history line drawn afterward could bury it right where it
+    # matters most: near "now," where every issuance's own trailing portion converges tightly
+    # together. Drawing it last keeps reality visible on top regardless of how many overlaid
+    # forecasts crowd around it there.
     def _build(actual_color, p2_shade_list, nws_shade_list):
-        nws_s = [{'points': actual_pts, 'line_color': actual_color, 'label': 'Actual Jesup level'}]
+        nws_s = []
         for (dt, pts), shade in zip(nws_entries, nws_shade_list):
             nws_s.append({'points': pts, 'line_color': shade, 'anchor_dot': False,
                            'label': f'NWS, issued {dt.strftime("%b")} {dt.day}'})
-        p2_s = [{'points': actual_pts, 'line_color': actual_color, 'label': 'Actual Jesup level'}]
+        nws_s.append({'points': actual_pts, 'line_color': actual_color, 'label': 'Actual Jesup level'})
+        p2_s = []
         for (dt, pts), shade in zip(p2_entries, p2_shade_list):
             p2_s.append({'points': pts, 'line_color': shade, 'anchor_dot': False,
                          'label': f'Wooley model, issued {dt.strftime("%b")} {dt.day}'})
-        combined = [{'points': actual_pts, 'line_color': actual_color, 'label': 'Actual Jesup level'}]
+        p2_s.append({'points': actual_pts, 'line_color': actual_color, 'label': 'Actual Jesup level'})
+        combined = []
         for (dt, pts), shade in zip(p2_entries, p2_shade_list):
             combined.append({'points': pts, 'line_color': shade, 'anchor_dot': False,
                               'label': f'Wooley model, issued {dt.strftime("%b")} {dt.day}'})
         for (dt, pts), shade in zip(nws_entries, nws_shade_list):
             combined.append({'points': pts, 'line_color': shade, 'anchor_dot': False, 'dashed': True,
                               'label': f'NWS, issued {dt.strftime("%b")} {dt.day}'})
+        combined.append({'points': actual_pts, 'line_color': actual_color, 'label': 'Actual Jesup level'})
         return nws_s, p2_s, combined
 
     nws_series, p2_series, combined_series = _build(ACTUAL_COLOR, p2_shades, nws_shades)

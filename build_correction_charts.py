@@ -271,12 +271,18 @@ def build_chart(label, out_path, prev_issued, prev_points, new_issued, new_point
         return False
 
     anchor_eastern = bec.to_eastern(common_anchor)
+    # Actual drawn LAST, not between the two forecast lines - per explicit user report, draw_chart
+    # draws series in list order (later ones painting over earlier ones wherever they overlap), so
+    # with actual in the middle, the new-forecast line drawn after it could bury the thin actual
+    # line right where it matters most: near "now," where previous/actual/new all converge tightly
+    # together. Drawing it last keeps reality visible on top regardless of how much the forecast
+    # lines crowd around it there.
     series = [
         {'points': prev_series, 'line_color': (150, 150, 150), 'band': True,
          'label': f'Previous forecast (issued {fmt_date_short(prev_issued)})'},
-        {'points': actual_pts, 'line_color': (191, 42, 42), 'label': 'Actual (real USGS gauge data)'},
         {'points': new_series, 'line_color': new_line_color or bec.NWS_LINE, 'band': True,
          'label': f'New forecast (issued {fmt_date_short(new_issued)})'},
+        {'points': actual_pts, 'line_color': (191, 42, 42), 'label': 'Actual (real USGS gauge data)'},
     ]
     bec.draw_chart_both(out_path, f'{title_label or label.capitalize()}: previous forecast vs. actual vs. new forecast',
                    series, anchor_eastern)
