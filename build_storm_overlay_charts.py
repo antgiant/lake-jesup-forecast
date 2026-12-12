@@ -252,7 +252,7 @@ def main():
             combined.append({'points': pts, 'line_color': shade, 'anchor_dot': False,
                               'label': f'Wooley model, issued {dt.strftime("%b")} {dt.day}'})
         for (dt, pts), shade in zip(nws_entries, nws_shade_list):
-            combined.append({'points': pts, 'line_color': shade, 'anchor_dot': False, 'dashed': True,
+            combined.append({'points': pts, 'line_color': shade, 'anchor_dot': False,
                               'label': f'NWS, issued {dt.strftime("%b")} {dt.day}'})
         combined.append({'points': actual_pts, 'line_color': actual_color, 'label': 'Actual Jesup level'})
         return nws_s, p2_s, combined
@@ -285,9 +285,10 @@ def main():
             if os.path.exists(path):
                 os.remove(path)
 
-    # Combined: model identity carried by HUE FAMILY (established NWS_LINE blue / P2_LINE orange),
-    # issue date by shade within that family, dashing on NWS as a secondary non-load-bearing cue -
-    # same convention build_2026_retrospective.py's own consolidated_both.png validated by hand.
+    # Combined: model identity carried entirely by HUE FAMILY (established NWS_LINE blue / P2_LINE
+    # orange), issue date by shade within that family - per explicit user feedback, the color
+    # distinction alone is sufficient, so NWS is solid rather than dashed (an earlier version used
+    # dashing as a secondary cue).
     # Color/dash key left OUT of the title (it's in the legend's own per-line labels already) -
     # the full explanatory title overflowed draw_chart's canvas (no title wrapping/truncation
     # exists there) and got clipped on the right edge.
