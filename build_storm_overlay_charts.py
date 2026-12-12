@@ -72,9 +72,11 @@ def _load_p2_trajectory_archive():
     except FileNotFoundError:
         return {}
 
-def archived_p2_trajectory(issue_dt, archive, tolerance_hours=18):
-    """[(target_dt, value), ...] for the archived trajectory nearest issue_dt (within tolerance),
-    or None if nothing was ever archived that close.
+def select_archived_p2_issuances(archive, window_start, now_dt, cap):
+    """Which archived issuances to overlay, and the real trajectory for each: every archive key
+    inside [window_start, now_dt], thinned to at most `cap` by taking evenly-spaced entries from
+    the ones that actually exist (always keeping the most recent) - NOT matched against the NWS
+    cadence grid.
 
     Per explicit user correction: the Wooley model's "future" bump driven by a real, newly-updated
     rain forecast didn't show up anywhere in this chart's own historical lines, even for an
@@ -89,16 +91,22 @@ def archived_p2_trajectory(issue_dt, archive, tolerance_hours=18):
     produces (see predict_jesup_personal2.py's own _archive_trajectory()) and shows that directly -
     exact by construction, no reconstruction/leakage question possible, at the cost of only
     covering cycles from whenever this feature shipped onward (same forward-only limitation either
-    fix would have had)."""
-    best_key, best_diff = None, None
-    for key in archive:
-        key_dt = datetime.datetime.fromisoformat(key)
-        diff = abs((key_dt - issue_dt).total_seconds())
-        if diff <= tolerance_hours * 3600 and (best_diff is None or diff < best_diff):
-            best_key, best_diff = key, diff
-    if best_key is None:
-        return None
-    return best_key, [(datetime.datetime.fromisoformat(dt_str), v) for dt_str, v in archive[best_key]]
+    fix would have had).
+
+    An earlier version of this function instead nearest-matched archive entries against the same
+    fixed-cadence candidate grid generated for the NWS overlay - that silently dropped any archived
+    day that fell in a gap between grid points (e.g. a 3-day NWS cadence skipping right over a
+    real, archived day in between), even though the archive itself had nothing wrong with it.
+    Selecting directly from what the archive actually contains can't have that failure mode."""
+    keys = sorted(datetime.datetime.fromisoformat(k) for k in archive)
+    in_range = [dt for dt in keys if window_start <= dt <= now_dt]
+    if len(in_range) > cap:
+        step = len(in_range) / cap
+        chosen = sorted({in_range[min(int(i * step), len(in_range) - 1)] for i in range(cap)} | {in_range[-1]})
+    else:
+        chosen = in_range
+    return [(dt, [(datetime.datetime.fromisoformat(dt_str), v) for dt_str, v in archive[dt.isoformat()]])
+            for dt in chosen]
 
 def nws_trajectory(issuance):
     """issuance: one dict from fetch_rvf_history.fetch_window(). Identical to
@@ -182,14 +190,11 @@ def main():
     print(f'  {len(rvf_issuances)} RVFMLB issuances fetched')
 
     p2_archive = _load_p2_trajectory_archive()
-    p2_entries, nws_entries = [], []  # each: (issue_dt, points)
-    for cand in issue_candidates:
-        match = archived_p2_trajectory(cand, p2_archive)
-        if match:
-            matched_key, traj = match
-            pts = [{'days_ahead': days_ahead(dt), 'median': v} for dt, v in traj]
-            p2_entries.append((datetime.datetime.fromisoformat(matched_key), pts))
+    p2_entries = [(dt, [{'days_ahead': days_ahead(target_dt), 'median': v} for target_dt, v in traj])
+                  for dt, traj in select_archived_p2_issuances(p2_archive, window_start, now_dt, MAX_OVERLAYS_PER_CHART)]
 
+    nws_entries = []  # each: (issue_dt, points)
+    for cand in issue_candidates:
         nearby = sorted((iss for iss in rvf_issuances if abs((iss['issued_utc'] - cand).total_seconds()) <= 18 * 3600),
                         key=lambda iss: abs((iss['issued_utc'] - cand).total_seconds()))
         for candidate_iss in nearby:
@@ -199,9 +204,9 @@ def main():
                 nws_entries.append((candidate_iss['issued_utc'], pts))
                 break
 
-    # De-dup by issuance timestamp (the "always include now" append above can coincide with an
-    # on-grid candidate once the event is short) while keeping chronological order.
-    p2_entries = sorted({dt: pts for dt, pts in p2_entries}.items())
+    # De-dup NWS by issuance timestamp (the "always include now" append above can coincide with an
+    # on-grid candidate once the event is short) while keeping chronological order. p2_entries is
+    # already unique/sorted by construction (select_archived_p2_issuances).
     nws_entries = sorted({dt: pts for dt, pts in nws_entries}.items())
 
     if not p2_entries and not nws_entries:
@@ -283,7 +288,10 @@ def main():
     # Combined: model identity carried by HUE FAMILY (established NWS_LINE blue / P2_LINE orange),
     # issue date by shade within that family, dashing on NWS as a secondary non-load-bearing cue -
     # same convention build_2026_retrospective.py's own consolidated_both.png validated by hand.
-    title = f'Both models vs. reality (orange solid = Wooley model, blue dashed = NWS) - {title_suffix}'
+    # Color/dash key left OUT of the title (it's in the legend's own per-line labels already) -
+    # the full explanatory title overflowed draw_chart's canvas (no title wrapping/truncation
+    # exists there) and got clipped on the right edge.
+    title = f'Both models vs. reality - {title_suffix}'
     bec.draw_chart(BOTH_PNG, title, combined_series, anchor_eastern, show_now_line=True)
     bec.draw_chart(os.path.join(DASHBOARD_DIR, 'storm_overlay_both_dark.png'), title, combined_series_dark,
                     anchor_eastern, show_now_line=True, dark=True)
