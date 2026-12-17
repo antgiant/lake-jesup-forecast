@@ -649,7 +649,7 @@ def main():
         {'points': observed_pts_flagged, 'line_color': bec.INK, 'estimated_color': ds.ESTIMATED_COLOR,
          'label': f'Observed (past {live_days_back} days, since onset)',
          'estimated_label': 'Observed — ESTIMATED (gauge offline, Harney+Monroe formula)'},
-        {'points': projected_pts, 'line_color': (191, 42, 42), 'dashed': True, 'anchor_dot': False,
+        {'points': projected_pts, 'line_color': bec.P2_LINE, 'dashed': True, 'anchor_dot': False,
          'label': 'Projected (analog + rain adjustment)'},
     ]
     # Explains the rain arrows + crest dot, which otherwise have no legend entry of their own (they

@@ -47,7 +47,9 @@ ALL_PNGS = (NWS_PNG, WOOLEY_PNG, BOTH_PNG,
 
 NWS_COLOR = bec.NWS_LINE
 P2_COLOR = bec.P2_LINE
-ACTUAL_COLOR = (191, 42, 42)  # same "actual" red build_correction_charts.py's own charts use
+# Was dark red (191,42,42), which red-green colorblind readers can't tell from the orange Wooley
+# lines (user-reported 2026-12-16). Now the validated aqua slot, same as build_correction_charts.py.
+ACTUAL_COLOR = bec.NOW_LINE_COLOR
 MAX_OVERLAYS_PER_CHART = 10   # caps clutter on a long-running event by widening the cadence below,
                               # rather than ever-increasing how many lines get drawn
 
@@ -259,7 +261,7 @@ def main():
 
     nws_series, p2_series, combined_series = _build(ACTUAL_COLOR, p2_shades, nws_shades)
     nws_series_dark, p2_series_dark, combined_series_dark = _build(
-        bec.DARK_ACTUAL_COLOR, p2_shades_dark, nws_shades_dark)
+        bec.DARK_NOW_LINE_COLOR, p2_shades_dark, nws_shades_dark)
 
     if nws_entries:
         bec.draw_chart(NWS_PNG, f'NWS forecast history vs. reality - {title_suffix}', nws_series,

@@ -282,7 +282,13 @@ def build_chart(label, out_path, prev_issued, prev_points, new_issued, new_point
          'label': f'Previous forecast (issued {fmt_date_short(prev_issued)})'},
         {'points': new_series, 'line_color': new_line_color or bec.NWS_LINE, 'band': True,
          'label': f'New forecast (issued {fmt_date_short(new_issued)})'},
-        {'points': actual_pts, 'line_color': (191, 42, 42), 'label': 'Actual (real USGS gauge data)'},
+        # Was a bespoke dark red (191,42,42) - never run through the dataviz skill's validator and,
+        # on the Wooley model chart, sat right next to P2_LINE orange: red and orange collapse together
+        # for red-green colorblind readers (user-reported, 2026-12-16). bec.NOW_LINE_COLOR is slot 3
+        # (aqua) of the validated default palette - part of the documented "first three slots
+        # validate all-pairs in both light/dark modes" subset alongside NWS_LINE (slot 1, blue) and
+        # P2_LINE (slot 2, orange), the only two other colors that ever appear on this chart family.
+        {'points': actual_pts, 'line_color': bec.NOW_LINE_COLOR, 'label': 'Actual (real USGS gauge data)'},
     ]
     bec.draw_chart_both(out_path, f'{title_label or label.capitalize()}: previous forecast vs. actual vs. new forecast',
                    series, anchor_eastern)

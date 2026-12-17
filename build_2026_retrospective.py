@@ -38,7 +38,7 @@ BLEND_LOW, BLEND_HIGH = 0.1, 0.5
 BIAS_HALF_LIFE_DAYS = 8.0
 NWS_COLOR = bec.NWS_LINE
 P2_COLOR = bec.P2_LINE
-ACTUAL_COLOR = (191, 42, 42)  # same "actual" red build_correction_charts.py's own charts use
+ACTUAL_COLOR = bec.NOW_LINE_COLOR  # colorblind-safe aqua (was dark red, indistinguishable from orange)
 
 def decayed_bias(bias, k):
     return bias * 0.5 ** ((k / 4) / BIAS_HALF_LIFE_DAYS)

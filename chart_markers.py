@@ -158,6 +158,36 @@ def smooth_series(values, window=5):
         out.append(sum(values[lo:hi]) / (hi - lo))
     return out
 
+def smooth_series_live_tapered(values, window=5):
+    """Same centered moving average as smooth_series, but for the live (most-recent) edge
+    specifically, where "truncated at the edge" otherwise quietly turns into something much
+    worse than it sounds: with no future points available, the window can't shrink by losing
+    future entries the way it does at the start of the series - at the very last point it still
+    reaches a full `half` points BACKWARD, so a wide window (RATE_SMOOTH_MINUTES_BY_LAKE's 2-4
+    days) makes the newest, most decision-relevant output point a ~1-2 day BACKWARD average, not
+    a quick reaction to what the lake is actually doing right now. That's exactly the "you can
+    see the lake change direction nearly a full day before the rate of change graph shows it"
+    lag a user reported (2026-12-16) looking at the live charts - the interior of the series was
+    never the problem (there it's genuinely centered, roughly unbiased), only the live tail is.
+
+    Fix: shrink the EFFECTIVE half-width toward the live edge too (not just the forward reach,
+    which is already capped by running out of future points) - down to a 2-point floor right at
+    the last point (a 3-point window: the same "at least three" noise floor smooth_series' own
+    original window=5 default was built around), growing back up to the full tuned `half` once
+    there are `half` points of real room between a point and "now". Everything more than `half`
+    points from the live edge is unchanged from smooth_series - this only reshapes the last
+    stretch, where the original code's "truncated at the edges" comment turned out not to mean
+    what it sounds like it means."""
+    n = len(values)
+    half = window // 2
+    out = []
+    for i in range(n):
+        dist_from_end = n - 1 - i
+        effective_half = min(half, max(2, dist_from_end))
+        lo, hi = max(0, i - effective_half), min(n, i + effective_half + 1)
+        out.append(sum(values[lo:hi]) / (hi - lo))
+    return out
+
 def rate_of_change(dated_values, window=5, target_minutes=None):
     """dated_values: sorted [(datetime, value_ft), ...] at NATIVE fetched resolution - never
     resampled/bucketed into a coarser cadence before this call. Computes the raw ft/day slope
@@ -195,7 +225,7 @@ def rate_of_change(dated_values, window=5, target_minutes=None):
         window = max(3, int(round(target_minutes / median_gap)))
         if window % 2 == 0:
             window += 1
-    return list(zip(mids, smooth_series(raw_rates, window)))
+    return list(zip(mids, smooth_series_live_tapered(raw_rates, window)))
 
 def _storm_year(label):
     import re
