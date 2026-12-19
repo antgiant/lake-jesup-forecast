@@ -139,6 +139,15 @@ DAILY_TASK_NAME = 'LakeJesupSocialCard2_Daily'
 TASK_PATH = '\\'
 NWS_QUIET_DAYS = 4   # NWS issues ~every 3 days in calm weather (observed Dec 2026), so a longer gap means "quiet"
 
+# Damage-reach override: the 30-minute task stays on (never goes/stays dormant) whenever the lake
+# could theoretically reach damage height within 24 h. Trigger level = lowest damage height
+# (personal_thresholds.SHED_FT, the lowest threshold on the property) - MAX_24H_RISE_FT - buffer.
+# MAX_24H_RISE_FT is the largest day-over-day Jesup rise in the 1996-2026 daily record: +2.37 ft,
+# 2022-09-28 -> 09-29 (Hurricane Ian). Daily means can understate a true rolling-24h peak, which
+# is part of what the buffer is for.
+MAX_24H_RISE_FT = 2.37
+DAMAGE_BUFFER_FT = 0.5   # the extra 6 inches
+
 ELEVATED_REFRESH_HOURS = 24
 NORMAL_REFRESH_HOURS = 24 * 7
 REFRESH_SLACK_HOURS = 6   # fire when age >= interval - slack so a fixed daily run time doesn't drift later each cycle
@@ -936,6 +945,22 @@ def _lake_is_elevated():
         logging.exception('could not determine lake conditions - assuming elevated')
         return True
 
+def damage_possible_within_24h():
+    """(at_risk, detail). True if the current Jesup level plus the record 24 h rise plus the buffer
+    reaches the lowest damage height. Fails SAFE: any error reading the level or the thresholds
+    counts as at-risk (keeps the more frequent 30-minute polling)."""
+    try:
+        import personal_thresholds as pt
+        import data_store as ds
+        level = ds.jesup_with_fallback()[-1][1]
+        trigger = pt.SHED_FT - MAX_24H_RISE_FT - DAMAGE_BUFFER_FT
+        detail = (f'Jesup {level:.2f} ft vs trigger {trigger:.2f} ft '
+                  f'(shed {pt.SHED_FT:.2f} - record 24h rise {MAX_24H_RISE_FT:.2f} - buffer {DAMAGE_BUFFER_FT:.2f})')
+        return level >= trigger, detail
+    except Exception:
+        logging.exception('could not evaluate damage reach - assuming at risk')
+        return True, 'damage-reach check failed (assumed at risk)'
+
 def offtime_refresh_due(state, now_utc):
     """(due, reason). Called only by the daily 11:30 ET task (dormant mode), so no time-of-day check
     is needed here - true once the time since the last publish (a NWS cycle or an earlier refresh)
@@ -990,7 +1015,10 @@ def main():
             # NWS is (or was recently) issuing - the 30-min task stays in charge. Go dormant (hand
             # over to the daily 11:30 ET task) once the forecast has fully expired or NWS has gone
             # quiet for NWS_QUIET_DAYS.
-            if latest_valid < now or issued_age_days > NWS_QUIET_DAYS:
+            at_risk, risk_detail = damage_possible_within_24h()
+            if at_risk and (latest_valid < now or issued_age_days > NWS_QUIET_DAYS):
+                logging.info(f'NWS quiet but damage is reachable within 24 h - staying on 30-minute polling ({risk_detail})')
+            elif latest_valid < now or issued_age_days > NWS_QUIET_DAYS:
                 if set_polling_mode('dormant'):
                     state['task_mode'] = 'dormant'
                     save_state(state)
@@ -1002,6 +1030,15 @@ def main():
                 logging.info('no new forecast issuance - nothing to do')
         else:
             # Dormant: this is the daily 11:30 ET task. Website-only refresh when due, never email/push.
+            at_risk, risk_detail = damage_possible_within_24h()
+            if at_risk:
+                if set_polling_mode('active'):
+                    state['task_mode'] = 'active'
+                    save_state(state)
+                    logging.info(f'damage reachable within 24 h - back to 30-minute polling ({risk_detail})')
+                logging.info('refreshing website now given the damage-reach condition')
+                offtime_refresh(state, now)
+                return
             due, reason = offtime_refresh_due(state, now)
             if due:
                 logging.info(f'dormant, no new NWS issuance - website refresh due ({reason})')
