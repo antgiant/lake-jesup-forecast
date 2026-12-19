@@ -141,12 +141,20 @@ NWS_QUIET_DAYS = 4   # NWS issues ~every 3 days in calm weather (observed Dec 20
 
 # Damage-reach override: the 30-minute task stays on (never goes/stays dormant) whenever the lake
 # could theoretically reach damage height within 24 h. Trigger level = lowest damage height
-# (personal_thresholds.SHED_FT, the lowest threshold on the property) - MAX_24H_RISE_FT - buffer.
+# (personal_thresholds.WATER_METER_FT - the lowest threshold that counts as damage; the shed contact is lower but isn't treated as damage) - MAX_24H_RISE_FT - buffer.
 # MAX_24H_RISE_FT is the largest day-over-day Jesup rise in the 1996-2026 daily record: +2.37 ft,
 # 2022-09-28 -> 09-29 (Hurricane Ian). Daily means can understate a true rolling-24h peak, which
 # is part of what the buffer is for.
 MAX_24H_RISE_FT = 2.37
 DAMAGE_BUFFER_FT = 0.5   # the extra 6 inches
+
+# "NWS stopped issuing" exception email (one per stoppage, to PERSONAL_RECIPIENTS only; no "resumed"
+# email by design). NWS issues roughly every 6-12 h at peak and ~every 3 days in calm weather, so
+# what counts as "stopped" depends on conditions: during an event / when damage is reachable, no new
+# issuance for NWS_STOPPED_HOURS_ACTIVE; otherwise only after NWS_STOPPED_HOURS_CALM (4 days - the
+# same gap that already sends the task dormant), so routine calm-weather gaps never email.
+NWS_STOPPED_HOURS_ACTIVE = 18
+NWS_STOPPED_HOURS_CALM = NWS_QUIET_DAYS * 24
 
 ELEVATED_REFRESH_HOURS = 24
 NORMAL_REFRESH_HOURS = 24 * 7
@@ -945,6 +953,57 @@ def _lake_is_elevated():
         logging.exception('could not determine lake conditions - assuming elevated')
         return True
 
+def send_nws_stopped_email(harney_issued, monroe_issued, latest_valid, issued_age_h, level_detail, why_active):
+    config = json.load(open(EMAIL_CONFIG_PATH))
+    last = max(parse_dt(harney_issued), parse_dt(monroe_issued))
+    expiry = ('already expired' if latest_valid < datetime.datetime.now(datetime.timezone.utc)
+              else f'runs through {fmt_date_short(latest_valid.isoformat())} Eastern')
+    body = (
+        f"NWS has stopped issuing river forecasts for the Lake Jesup gauges (GENF1 and SNFF1).\n\n"
+        f"Last issuance: {fmt_date_short(last.isoformat())} Eastern ({issued_age_h:.0f} hours ago).\n"
+        f"That forecast {expiry}.\n"
+        f"Why this matters now: {why_active}.\n"
+        f"Jesup now: {level_detail}\n\n"
+        f"What the system is doing: the Wooley model and live gauge data keep updating the website "
+        f"(https://antgiant.github.io/lake-jesup-dashboard/) on the slower off-time schedule; "
+        f"no more NWS-based emails or push notifications will go out until NWS issues again. "
+        f"You will not get another email about this stoppage.\n")
+    msg = MIMEText(body)
+    msg['Subject'] = 'Lake Jesup: NWS has stopped issuing forecasts'
+    msg['From'] = config.get('from') or config['gmailUser']
+    msg['To'] = ', '.join(PERSONAL_RECIPIENTS)
+    with smtplib.SMTP('smtp.gmail.com', 587, timeout=30) as server:
+        server.starttls()
+        server.login(config['gmailUser'], config['gmailAppPassword'].replace(' ', ''))
+        server.sendmail(msg['From'], PERSONAL_RECIPIENTS, msg.as_string())
+
+def maybe_notify_nws_stopped(state, harney_issued, monroe_issued, latest_valid, issued_age_days):
+    """Sends the one-per-stoppage "NWS stopped" email when due; remembers it in
+    state['nws_stopped_notified'] (the issuance pair it was sent for), which a new issuance clears."""
+    issuance_key = _issuance_key(harney_issued, monroe_issued)
+    if state.get('nws_stopped_notified') == issuance_key:
+        return
+    issued_age_h = issued_age_days * 24
+    if issued_age_h < NWS_STOPPED_HOURS_ACTIVE:
+        return  # cheap exit on nearly every poll - don't evaluate conditions until it's plausible
+    at_risk, level_detail = damage_possible_within_24h()
+    if at_risk:
+        why = 'the lake is within reach of damage height (record 24-hour rise plus buffer)'
+    elif _lake_is_elevated():
+        why = 'a flood-signature rise happened in the last 30 days'
+    elif issued_age_h >= NWS_STOPPED_HOURS_CALM:
+        why = f'no issuance for {NWS_QUIET_DAYS}+ days, longer than the usual calm-weather gap'
+    else:
+        return
+    try:
+        send_nws_stopped_email(harney_issued, monroe_issued, latest_valid, issued_age_h, level_detail, why)
+    except Exception:
+        logging.exception('NWS-stopped email failed - will retry next poll')
+        return
+    state['nws_stopped_notified'] = issuance_key
+    save_state(state)
+    logging.info(f'emailed "NWS has stopped issuing" notice ({why})')
+
 def damage_possible_within_24h():
     """(at_risk, detail). True if the current Jesup level plus the record 24 h rise plus the buffer
     reaches the lowest damage height. Fails SAFE: any error reading the level or the thresholds
@@ -953,9 +1012,9 @@ def damage_possible_within_24h():
         import personal_thresholds as pt
         import data_store as ds
         level = ds.jesup_with_fallback()[-1][1]
-        trigger = pt.SHED_FT - MAX_24H_RISE_FT - DAMAGE_BUFFER_FT
+        trigger = pt.WATER_METER_FT - MAX_24H_RISE_FT - DAMAGE_BUFFER_FT
         detail = (f'Jesup {level:.2f} ft vs trigger {trigger:.2f} ft '
-                  f'(shed {pt.SHED_FT:.2f} - record 24h rise {MAX_24H_RISE_FT:.2f} - buffer {DAMAGE_BUFFER_FT:.2f})')
+                  f'(water meter {pt.WATER_METER_FT:.2f} - record 24h rise {MAX_24H_RISE_FT:.2f} - buffer {DAMAGE_BUFFER_FT:.2f})')
         return level >= trigger, detail
     except Exception:
         logging.exception('could not evaluate damage reach - assuming at risk')
@@ -1011,6 +1070,7 @@ def main():
     if not is_new_issuance and not is_resuming:
         latest_valid = max(v for v in (harney_latest_valid, monroe_latest_valid) if v is not None)
         issued_age_days = (now - max(parse_dt(harney_issued), parse_dt(monroe_issued))).total_seconds() / 86400
+        maybe_notify_nws_stopped(state, harney_issued, monroe_issued, latest_valid, issued_age_days)
         if mode == 'active':
             # NWS is (or was recently) issuing - the 30-min task stays in charge. Go dormant (hand
             # over to the daily 11:30 ET task) once the forecast has fully expired or NWS has gone

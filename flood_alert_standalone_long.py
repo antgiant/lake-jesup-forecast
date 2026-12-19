@@ -97,6 +97,9 @@ WELL_PUMP_FT = _pt.WELL_PUMP_FT
 GARAGE_FT = _pt.GARAGE_FT
 BACK_PORCH_FT = _pt.BACK_PORCH_FT
 HOUSE_FT = _pt.HOUSE_FT
+# Optional (added 2026-12-19) - absent from older/example personal_thresholds files, so read with getattr.
+BACK_PORCH_AC_FT = getattr(_pt, 'BACK_PORCH_AC_FT', None)
+SEPTIC_TANK_FT = getattr(_pt, 'SEPTIC_TANK_FT', None)
 
 THRESHOLDS = [
     (SHED_FT, '⚠️', 'shed contact'),
@@ -106,6 +109,11 @@ THRESHOLDS = [
     (BACK_PORCH_FT, '‼️', 'back porch entry'),
     (HOUSE_FT, '❌⚠️‼️', '\U0001f3e1 entry'),
 ]
+if BACK_PORCH_AC_FT is not None:
+    THRESHOLDS.append((BACK_PORCH_AC_FT, '⚡‼️', 'back porch A/C unit'))
+if SEPTIC_TANK_FT is not None:
+    THRESHOLDS.append((SEPTIC_TANK_FT, '⚠️‼️', 'septic tank'))
+THRESHOLDS.sort(key=lambda t: t[0])  # the alert logic below indexes THRESHOLDS assuming ascending order
 MIN_REPORT_PCT = 1  # don't bother reporting below this - noise, not signal
 
 def ft_in(value_ft):

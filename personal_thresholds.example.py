@@ -14,3 +14,6 @@ WELL_PUMP_FT = 9.3     # EXAMPLE
 GARAGE_FT = 9.6        # EXAMPLE
 BACK_PORCH_FT = 10.3   # EXAMPLE
 HOUSE_FT = 10.6        # EXAMPLE
+# Optional extras (leave out if you don't need them):
+BACK_PORCH_AC_FT = 9.4  # EXAMPLE - e.g. an A/C unit
+SEPTIC_TANK_FT = 9.5   # EXAMPLE

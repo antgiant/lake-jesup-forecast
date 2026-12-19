@@ -4568,3 +4568,75 @@ pass:
 - **Custom domain**: `jesup.wooleys.us` configured via a `CNAME` file plus the GitHub Pages API
   (`cname` field) - DNS itself was already pointed there by the user; this just told GitHub Pages
   to serve it and verify/certificate the domain.
+
+## Dec 19 2026 update: relocation fallout, colorblind charts, rename, model gate, scheduling
+
+**Relocation fallout (real bug).** The project moved from `D:\AI\Scratch1` to `D:\AI\lake-jesup` on
+2026-12-16, but `../personal_email_config.py` (private, outside the repos) still had
+`PROJECT_DIR = D:\AI\Scratch1\dashboard`, so every scheduled run failed at startup (log/state paths
+didn't exist) from the move until 2026-12-19. Fixed to `D:\AI\lake-jesup\dashboard`. The Windows task
+for the old path (`\Personal\LakeJesupSocialCard`) is deleted; `LakeJesupSocialCard2` is the live one.
+`TASK_NAME`/`TASK_PATH` in `email_social_card.py` were also pointing at the old task (in the
+`\Personal\` folder - which is why name-only edits of it failed earlier); now `\LakeJesupSocialCard2`.
+
+**Colorblind-safe "Actual" colour.** The dark red `(191,42,42)` for actual/projected lines was
+indistinguishable from the orange forecast lines for red-green colorblind readers (user-reported).
+Actual now uses `bec.NOW_LINE_COLOR` (aqua, validated slot) in `build_correction_charts.py`,
+`build_storm_overlay_charts.py` (+ `DARK_NOW_LINE_COLOR` for dark mode) and
+`build_2026_retrospective.py`; the Jeffrey/Historical Storm Match "Projected" line is `bec.P2_LINE`
+(orange). Checked with a deuteranopia simulation (Machado matrix): actual/Wooley/NWS stay separable.
+
+**Rate-of-change smoothing.** `chart_markers.smooth_series_live_tapered()` shrinks the averaging
+window near "now" so a direction change shows up at the live edge. First version floored the window
+at 3 raw points, which on 15-min Harney/Monroe data is pure quantization noise and made the chart
+tails plunge/spike ("unusable"). Floor is now a third of the tuned half-width (min 2 points).
+
+**Rename.** "Jeffrey Blair Abbott Predictor" -> **"Historical Storm Match Model"** (chart title, web
+page heading, email section, comments). File names (`build_jeffrey_predictor.py`,
+`jeffrey_predictor.png`, `jeffrey_onset_state.json`) and old `archive/` pages deliberately unchanged.
+
+**Projection gate in the Historical Storm Match Model.** After the crest the analog is only
+peak-aligned, so a storm that recedes at a different speed drifts away from the real lake, and the
+old code then projected from the drifted analog line (a spurious one-day jump at "now" while the rain
+arrows said drier). Now: if the analog (height-shifted) differs from the observed level at "now" by
+more than `PROJECTION_DIVERGENCE_FT` (0.5 ft), the projected line is WITHHELD; the analog overlay and
+the rain-difference arrows stay (arrows seat on the analog line) and the legend says so. Re-anchoring
+the analog to today instead was rejected - it shifts the whole curve match.
+
+**Update scheduling (replaces the old "forecast expired -> task goes daily" interval switch).**
+Two identical Windows tasks, exactly one enabled at a time, flipped by `set_polling_mode()`:
+`LakeJesupSocialCard2` (every 30 min) and `LakeJesupSocialCard2_Daily` (daily 11:30 ET - just after
+NWS's morning issuance window; NWS issues ~00:30-01:10 UTC and ~13:00-16:00 UTC). Active -> dormant
+when the NWS forecast has fully expired OR the last issuance is > `NWS_QUIET_DAYS` (4) old (NWS issues
+~every 3 days in calm weather, ~every 6-12 h at peak) - unless damage is reachable (below).
+Dormant -> active on any new issuance. While dormant, with no new issuance, the daily run does a
+WEBSITE-ONLY refresh (charts + publish; no email, no push) every 24 h if a flood-signature rise
+occurred in the last 30 days (`chart_markers.is_flooding_now`), else every 7 days
+(`offtime_refresh_due`, `state['last_publish']`). Email/push still only go out on a new NWS issuance.
+Known limit: while dormant a new issuance is noticed only at the next 11:30 run.
+
+**Damage-reach override.** `damage_possible_within_24h()`: 30-minute polling stays on (and a dormant
+daily run switches back to it and refreshes the site) whenever the current Jesup level is at or above
+`personal_thresholds.WATER_METER_FT` (the lowest threshold treated as damage; the shed contact is lower but is not counted as damage, per the owner) minus `MAX_24H_RISE_FT` (2.37 ft, the
+record day-over-day rise, Ian 2022-09-28 -> 09-29) minus `DAMAGE_BUFFER_FT` (0.5 ft). Fails safe (error
+=> at risk). Historically the lake is above that trigger on only ~2% of days (1996-2026). Daily means
+can understate a true rolling-24h rise; hourly data only exists since 2026-11-14 (max 0.74 ft/24h there).
+The property elevations themselves are private (`../personal_thresholds.py`) and must NEVER be written
+into this public repo's docs, code or commits - not even derived values like the trigger level.
+**Not built (offered, not requested):** "NWS stopped issuing"/"resumed" exception emails. Other
+open items: `retrospective_*.png` outputs from `build_2026_retrospective.py` are intentionally
+untracked.
+
+**NWS-stopped email (added 2026-12-19).** `maybe_notify_nws_stopped()` runs on every no-new-issuance
+poll. One plain-text email per stoppage to `PERSONAL_RECIPIENTS` only, when no new issuance has
+arrived for `NWS_STOPPED_HOURS_ACTIVE` (18 h) while a flood-signature rise is recent or damage is
+reachable, or for `NWS_STOPPED_HOURS_CALM` (4 days) otherwise - so normal ~3-day calm-weather gaps
+don't email. Dedupe key is the last issuance pair (`state['nws_stopped_notified']`), so it can fire
+again only after NWS has issued and then stopped again. No "resumed" email by design.
+**Property thresholds updated (2026-12-19; private `../personal_thresholds.py`, values deliberately not
+recorded here).** The well pump electric entry was raised ~one sideways concrete block; two new optional
+thresholds were added - back porch A/C unit and septic tank - derived from the Nov 30 2026 crest plus the
+owner's estimates (approximate; refine if measured). Both are optional (`getattr` in
+`flood_alert_standalone_long.py`, listed as optional in the example template), appear as personal chart
+lines and in the alert ladder, and `THRESHOLDS`/`PERSONAL_THRESHOLDS` are now sorted ascending. The
+damage-reach trigger keys off the water meter threshold (see above), not the shed.

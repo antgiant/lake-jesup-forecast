@@ -28,6 +28,11 @@ PERSONAL_THRESHOLDS = [
     {'label': 'Back porch entry', 'value': fa.BACK_PORCH_FT},
     {'label': 'House entry', 'value': fa.HOUSE_FT},
 ]
+if fa.BACK_PORCH_AC_FT is not None:
+    PERSONAL_THRESHOLDS.append({'label': 'Back porch A/C', 'value': fa.BACK_PORCH_AC_FT})
+if fa.SEPTIC_TANK_FT is not None:
+    PERSONAL_THRESHOLDS.append({'label': 'Septic tank', 'value': fa.SEPTIC_TANK_FT})
+PERSONAL_THRESHOLDS.sort(key=lambda it: it['value'])
 PERSONAL_COLOR = (140, 24, 24)
 STORM_COLOR = (11, 11, 11)  # matches the social card's INK
 
