@@ -128,7 +128,23 @@ LOG_PATH = f'{PROJECT_DIR}\\social_card_email.log'
 TASK_NAME = 'LakeJesupSocialCard2'  # the live task (the original \Personal\LakeJesupSocialCard was retired 2026-12-19)
 TASK_PATH = '\\'
 ACTIVE_INTERVAL_MIN = 30
-DORMANT_INTERVAL_MIN = 24 * 60
+DORMANT_INTERVAL_MIN = 24 * 60  # legacy: no longer used to slow the task down - see below
+
+# Off-time refresh policy (2026-12-19, replaces the old "forecast fully expired -> task goes daily"
+# self-throttle). The task now ALWAYS polls every 30 min (one cheap NWS API call). A NEW NWS
+# issuance still triggers the full cycle (charts + emails + publish + push), at whatever pace NWS
+# itself publishes (up to ~every 6 h at peak). When NWS is NOT issuing, the website alone (no
+# email, no push) is rebuilt and republished on a slow schedule keyed to lake conditions:
+#   elevated (a flood-signature rise within the last 30 days)  -> every 24 h
+#   normal / little change                                      -> every 7 days
+# and only inside a daily window starting at 11:30 ET - NWS's recent issuances land ~00:30-01:10 UTC
+# (7:30-8:10 pm ET) and ~13:00-16:00 UTC (8-11 am ET), so 11:30 ET is just after the morning
+# issuance window and picks up that cycle's NWS data too.
+OFFTIME_WINDOW_START_MIN_ET = 11 * 60 + 30   # 11:30 ET
+OFFTIME_WINDOW_END_MIN_ET = 15 * 60          # don't fire a "daily" refresh in the evening if one was missed
+ELEVATED_REFRESH_HOURS = 24
+NORMAL_REFRESH_HOURS = 24 * 7
+REFRESH_SLACK_HOURS = 6   # fire when age >= interval - slack so a fixed daily window doesn't drift later each cycle
 
 logging.basicConfig(filename=LOG_PATH, level=logging.INFO,
                      format='%(asctime)s %(message)s')
@@ -886,6 +902,75 @@ def publish_dashboard():
 def _issuance_key(harney_issued, monroe_issued):
     return f'{harney_issued}|{monroe_issued}'
 
+CHART_STEPS = (('build_fan_chart_data.py', []),
+               # Splices the freshly-written fan_chart_data.json into the dashboard artifact's own
+               # `const DATA` block - genuinely missing from this list until caught (build_everything.py,
+               # the manual one-off runner, had always called it; this live scheduled path never did, so
+               # the published dashboard's embedded data was only ever as fresh as the last manual run).
+               ('inject_fan_data.py', []),
+               ('build_correction_charts.py', []),
+               ('build_trend_charts.py', []), ('build_jeffrey_predictor.py', []),
+               ('build_storm_overlay_charts.py', []),
+               ('build_social_graphic_data.py', []), ('build_social_graphic_image.py', []),
+               ('build_email_charts.py', []),
+               # NWS-forced secondary cards for the email's own end-of-message comparison section
+               # (see build_report_html's end_card_html).
+               ('build_social_graphic_data.py', ['nws']), ('build_social_graphic_image.py', ['nws']))
+
+def run_chart_steps():
+    """Runs the whole chart-building chain. Returns True on success; logs and returns False on the
+    first failed step (callers retry the whole chain next poll)."""
+    for step, args in CHART_STEPS:
+        result = subprocess.run([sys.executable, os.path.join(SCRIPT_DIR, step)] + args,
+                                 capture_output=True, text=True)
+        if result.returncode != 0:
+            logging.error(f'{step} {" ".join(args)} failed (exit {result.returncode}): {result.stderr[-2000:]}')
+            return False
+    return True
+
+def _lake_is_elevated():
+    """True when a flood-signature rise happened in the last 30 days (chart_markers.is_flooding_now -
+    the same gate the Historical Storm Match Model uses). Falls back to True (the MORE frequent
+    refresh) if it can't be determined, so a data hiccup never silently stretches updates to a week."""
+    try:
+        import chart_markers as cm
+        import data_store as ds
+        return bool(cm.is_flooding_now([(t, v) for t, v, _ in ds.jesup_with_fallback()]))
+    except Exception:
+        logging.exception('could not determine lake conditions - assuming elevated')
+        return True
+
+def offtime_refresh_due(state, now_utc):
+    """(due, reason). Only ever true inside the daily 11:30-15:00 ET window, and only once the time
+    since the last publish (a NWS cycle or an earlier refresh) reaches the conditions-based interval
+    minus a small slack."""
+    local = to_eastern(now_utc)
+    minute_of_day = local.hour * 60 + local.minute
+    if not (OFFTIME_WINDOW_START_MIN_ET <= minute_of_day < OFFTIME_WINDOW_END_MIN_ET):
+        return False, 'outside the off-time window'
+    last = state.get('last_publish')
+    if not last:
+        return True, 'no previous publish recorded'
+    age_h = (now_utc - parse_dt(last)).total_seconds() / 3600
+    elevated = _lake_is_elevated()
+    interval = ELEVATED_REFRESH_HOURS if elevated else NORMAL_REFRESH_HOURS
+    if age_h >= interval - REFRESH_SLACK_HOURS:
+        return True, f'{"elevated" if elevated else "normal"} conditions, last publish {age_h:.0f} h ago (interval {interval} h)'
+    return False, f'{"elevated" if elevated else "normal"} conditions, last publish {age_h:.0f} h ago (interval {interval} h)'
+
+def offtime_refresh(state, now_utc):
+    """Website-only refresh: rebuild charts + republish the dashboard, NO email and NO push."""
+    if not run_chart_steps():
+        return
+    try:
+        publish_dashboard()
+    except Exception:
+        logging.exception('off-time dashboard publish failed - will retry next poll')
+        return
+    state['last_publish'] = now_utc.isoformat()
+    save_state(state)
+    logging.info('off-time refresh published (website only; no email/push)')
+
 def main():
     harney_issued, harney_latest_valid = fetch_forecast_summary('GENF1')
     monroe_issued, monroe_latest_valid = fetch_forecast_summary('SNFF1')
@@ -907,14 +992,19 @@ def main():
     is_resuming = bool(saved_progress) and saved_progress.get('issuance') == issuance_key and not saved_progress.get('complete')
 
     if not is_new_issuance and not is_resuming:
-        logging.info('no new forecast issuance - nothing to do')
-        latest_valid = max(v for v in (harney_latest_valid, monroe_latest_valid) if v is not None)
-        if latest_valid < now and mode == 'active':
-            if set_task_interval(DORMANT_INTERVAL_MIN):
-                state['task_mode'] = 'dormant'
+        # The task now always polls every 30 min (see the off-time refresh policy near the top of
+        # this file) - if an older version left it in once-a-day "dormant" mode, put it back.
+        if mode != 'active':
+            if set_task_interval(ACTIVE_INTERVAL_MIN):
+                state['task_mode'] = 'active'
                 save_state(state)
-                logging.info(f'NWS forecast has fully expired (last validTime {latest_valid.isoformat()}) '
-                             f'- switched scheduled task to once-daily checks')
+                logging.info('restored 30-minute polling (off-time refresh policy replaced dormant mode)')
+        due, reason = offtime_refresh_due(state, now)
+        if due:
+            logging.info(f'no new NWS issuance - off-time website refresh due ({reason})')
+            offtime_refresh(state, now)
+        else:
+            logging.info(f'no new forecast issuance - nothing to do ({reason})')
         return
 
     if is_resuming:
@@ -932,31 +1022,9 @@ def main():
         save_state(state)
 
     if not progress['charts_built']:
-        for step, args in (('build_fan_chart_data.py', []),
-                           # Splices the freshly-written fan_chart_data.json into the dashboard
-                           # artifact's own `const DATA` block - genuinely missing from this list until
-                           # caught here (build_everything.py, the manual one-off runner, had always
-                           # called it; this live scheduled path never did, so the published dashboard's
-                           # embedded data was only ever as fresh as the last manual run, not actually
-                           # refreshed every send as the "update GitHub Pages every email send" feature
-                           # was supposed to do).
-                           ('inject_fan_data.py', []),
-                           ('build_correction_charts.py', []),
-                           ('build_trend_charts.py', []), ('build_jeffrey_predictor.py', []),
-                           ('build_storm_overlay_charts.py', []),
-                           ('build_social_graphic_data.py', []), ('build_social_graphic_image.py', []),
-                           ('build_email_charts.py', []),
-                           # NWS-forced secondary cards for the email's own end-of-message comparison
-                           # section (see build_report_html's end_card_html) - easy to miss since
-                           # build_everything.py runs these same two steps a second time with 'nws' but
-                           # this script's own step list didn't, until caught here.
-                           ('build_social_graphic_data.py', ['nws']), ('build_social_graphic_image.py', ['nws'])):
-            result = subprocess.run([sys.executable, os.path.join(SCRIPT_DIR, step)] + args,
-                                     capture_output=True, text=True)
-            if result.returncode != 0:
-                logging.error(f'{step} {" ".join(args)} failed (exit {result.returncode}): {result.stderr[-2000:]}')
-                _save_progress()  # charts_built still False - next run retries this whole chain
-                return
+        if not run_chart_steps():
+            _save_progress()  # charts_built still False - next run retries this whole chain
+            return
         progress['charts_built'] = True
         _save_progress()
 
@@ -986,6 +1054,7 @@ def main():
     if not progress['dashboard_published']:
         try:
             publish_dashboard()
+            state['last_publish'] = now.isoformat()
             progress['dashboard_published'] = True
         except Exception:
             logging.exception('dashboard publish failed - will retry next poll')
