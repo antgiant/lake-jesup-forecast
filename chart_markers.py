@@ -178,12 +178,19 @@ def smooth_series_live_tapered(values, window=5):
     points from the live edge is unchanged from smooth_series - this only reshapes the last
     stretch, where the original code's "truncated at the edges" comment turned out not to mean
     what it sounds like it means."""
+    # 2026-12-19 correction: the original 2-point floor above was far too aggressive for the dense
+    # 15-min Harney/Monroe series - a 3-raw-point (~45 min) window at the tail is pure sensor
+    # quantization noise (+/-0.01 ft steps = +/-1 ft/day apparent rate), which made the live edge of
+    # every rate chart plunge/spike and blew out the y-axis (user-reported "unusable"). The floor is
+    # now a THIRD of the tuned half-width (at least 2 points): still reacts much sooner than the
+    # full 1-2 day backward average, without dropping below a window wide enough to be stable.
     n = len(values)
     half = window // 2
+    tail_floor = max(2, half // 3)
     out = []
     for i in range(n):
         dist_from_end = n - 1 - i
-        effective_half = min(half, max(2, dist_from_end))
+        effective_half = min(half, max(tail_floor, dist_from_end))
         lo, hi = max(0, i - effective_half), min(n, i + effective_half + 1)
         out.append(sum(values[lo:hi]) / (hi - lo))
     return out

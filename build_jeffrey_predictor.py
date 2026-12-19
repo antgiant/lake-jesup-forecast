@@ -588,8 +588,25 @@ def main():
         arrows.append({'days_ahead': float(k), 'base_value': observed_val, 'delta_in': rain_diff_in,
                         'label': f'{rain_diff_in:+.2f} in'})
 
+    # Projection gate (2026-12-19, user-directed): once we're past our own crest the analog is only
+    # peak-aligned, so a storm that recedes at a different speed (e.g. Irma 2017 vs. this event)
+    # drifts away from the real lake. Projecting from that drifted line produced a spurious ~1.5 ft
+    # one-day "rise" at now - re-anchoring to today instead shifts the whole match, so rather than
+    # predict from a poor match we WITHHOLD the projected line when the analog and the observed
+    # level differ at "now" by more than this, and keep the analog overlay + rain differentials.
+    PROJECTION_DIVERGENCE_FT = 0.5
+    projection_withheld = False
+    divergence_ft = 0.0
+    if already_peaked and matched_equiv_day in heights:
+        divergence_ft = abs((heights[matched_equiv_day] + offset) - current_height)
+        projection_withheld = divergence_ft > PROJECTION_DIVERGENCE_FT
+        if projection_withheld:
+            print(f'  analog diverges from observed by {divergence_ft * 12:.1f} in at now '
+                  f'(> {PROJECTION_DIVERGENCE_FT * 12:.0f} in) - withholding projected line, '
+                  f'showing analog overlay + rain differentials only')
+
     cumulative = 0.0
-    projected_pts = [{'days_ahead': 0.0, 'median': current_height}]
+    projected_pts = [] if projection_withheld else [{'days_ahead': 0.0, 'median': current_height}]
     for k in range(1, 8):
         idx = k - 1
         hist_val = future_shifted[idx]
@@ -604,8 +621,10 @@ def main():
                                          # ARROW below uses the single day's own delta, same reason
                                          # as the past loop above.
         projected_val = hist_val + cumulative
-        projected_pts.append({'days_ahead': float(k), 'median': projected_val})
-        arrows.append({'days_ahead': float(k), 'base_value': projected_val, 'delta_in': rain_diff_in,
+        if not projection_withheld:
+            projected_pts.append({'days_ahead': float(k), 'median': projected_val})
+        arrows.append({'days_ahead': float(k), 'base_value': hist_val if projection_withheld else projected_val,
+                        'delta_in': rain_diff_in,
                         'label': f'{rain_diff_in:+.2f} in'})
 
     historical_pts = [{'days_ahead': float(k), 'median': heights[past_k_to_histday[k]] + offset}
@@ -649,9 +668,10 @@ def main():
         {'points': observed_pts_flagged, 'line_color': bec.INK, 'estimated_color': ds.ESTIMATED_COLOR,
          'label': f'Observed (past {live_days_back} days, since onset)',
          'estimated_label': 'Observed — ESTIMATED (gauge offline, Harney+Monroe formula)'},
-        {'points': projected_pts, 'line_color': bec.P2_LINE, 'dashed': True, 'anchor_dot': False,
-         'label': 'Projected (analog + rain adjustment)'},
     ]
+    if not projection_withheld:
+        series.append({'points': projected_pts, 'line_color': bec.P2_LINE, 'dashed': True, 'anchor_dot': False,
+                       'label': 'Projected (analog + rain adjustment)'})
     # Explains the rain arrows + crest dot, which otherwise have no legend entry of their own (they
     # aren't plotted series) - added per explicit user request after the chart shipped without one.
     legend_extra = [
@@ -659,6 +679,9 @@ def main():
         {'line_color': bec.ARROW_DRIER, 'label': 'Arrow down = drier than analog that day (in)'},
         {'line_color': cm.STORM_COLOR, 'label': 'Crest (actual or predicted)'},
     ]
+    if projection_withheld:
+        legend_extra.append({'line_color': (150, 150, 150),
+                             'label': f'Projection withheld: analog is {divergence_ft * 12:.0f} in off observed now'})
     bec.draw_chart_both(JEFFREY_PNG, 'Historical Storm Match Model', series, anchor_eastern,
                     arrows=arrows, show_backward_ticks=True, crest_marker=crest_marker,
                     legend_extra=legend_extra, show_now_line=True)
