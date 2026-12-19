@@ -120,31 +120,28 @@ PUBLIC_RECIPIENTS = _pec.PUBLIC_RECIPIENTS
 STATE_PATH = f'{PROJECT_DIR}\\social_card_email_state.json'
 LOG_PATH = f'{PROJECT_DIR}\\social_card_email.log'
 
-# Self-moderation: the task polls every 30 min while NWS is actively forecasting this event, but
-# backs off to once a day once that forecast has fully expired (no forecast point left in the
-# future for either gauge) - no point burning a check every 30 min for a quiet river with nothing
-# new to say. The moment a new issuance appears again (even while dormant - the daily check still
-# runs the same issuedTime comparison), it snaps back to 30 min. See set_task_interval()/main().
-TASK_NAME = 'LakeJesupSocialCard2'  # the live task (the original \Personal\LakeJesupSocialCard was retired 2026-12-19)
-TASK_PATH = '\\'
-ACTIVE_INTERVAL_MIN = 30
-DORMANT_INTERVAL_MIN = 24 * 60  # legacy: no longer used to slow the task down - see below
-
-# Off-time refresh policy (2026-12-19, replaces the old "forecast fully expired -> task goes daily"
-# self-throttle). The task now ALWAYS polls every 30 min (one cheap NWS API call). A NEW NWS
-# issuance still triggers the full cycle (charts + emails + publish + push), at whatever pace NWS
-# itself publishes (up to ~every 6 h at peak). When NWS is NOT issuing, the website alone (no
-# email, no push) is rebuilt and republished on a slow schedule keyed to lake conditions:
+# Two IDENTICAL scheduled tasks (same action/principal/settings), exactly one enabled at a time:
+#   LakeJesupSocialCard2        - every 30 min  - used while NWS is actively issuing
+#   LakeJesupSocialCard2_Daily  - daily 11:30 ET - used once NWS has gone quiet ("dormant")
+# This script flips between them (set_polling_mode). It goes dormant when the NWS forecast has fully
+# expired OR the last issuance is older than NWS_QUIET_DAYS; a new issuance (noticed by the daily
+# check) flips it straight back to 30-min polling.
+#
+# While dormant, a run with no new issuance does a website-only refresh (charts + publish, NO email
+# or push), on a conditions-based schedule:
 #   elevated (a flood-signature rise within the last 30 days)  -> every 24 h
 #   normal / little change                                      -> every 7 days
-# and only inside a daily window starting at 11:30 ET - NWS's recent issuances land ~00:30-01:10 UTC
-# (7:30-8:10 pm ET) and ~13:00-16:00 UTC (8-11 am ET), so 11:30 ET is just after the morning
-# issuance window and picks up that cycle's NWS data too.
-OFFTIME_WINDOW_START_MIN_ET = 11 * 60 + 30   # 11:30 ET
-OFFTIME_WINDOW_END_MIN_ET = 15 * 60          # don't fire a "daily" refresh in the evening if one was missed
+# 11:30 ET is chosen because NWS's recent issuances land ~00:30-01:10 UTC (7:30-8:10 pm ET) and
+# ~13:00-16:00 UTC (8-11 am ET), so it falls just after the morning issuance window and picks up
+# that cycle's NWS data too.
+TASK_NAME = 'LakeJesupSocialCard2'  # the live task (the original \Personal\LakeJesupSocialCard was retired 2026-12-19)
+DAILY_TASK_NAME = 'LakeJesupSocialCard2_Daily'
+TASK_PATH = '\\'
+NWS_QUIET_DAYS = 4   # NWS issues ~every 3 days in calm weather (observed Dec 2026), so a longer gap means "quiet"
+
 ELEVATED_REFRESH_HOURS = 24
 NORMAL_REFRESH_HOURS = 24 * 7
-REFRESH_SLACK_HOURS = 6   # fire when age >= interval - slack so a fixed daily window doesn't drift later each cycle
+REFRESH_SLACK_HOURS = 6   # fire when age >= interval - slack so a fixed daily run time doesn't drift later each cycle
 
 logging.basicConfig(filename=LOG_PATH, level=logging.INFO,
                      format='%(asctime)s %(message)s')
@@ -553,21 +550,20 @@ def fetch_forecast_summary(lid):
     latest_valid = max(valid_times) if valid_times else None
     return data['issuedTime'], latest_valid
 
-def set_task_interval(minutes):
-    """Reprograms the LIVE Windows Scheduled Task's own repetition interval - only touches the
-    Trigger (Actions/Settings/Principal are untouched by Set-ScheduledTask -Trigger). Logs and
-    returns False rather than raising on failure - a failed reschedule should never crash the
-    rest of this run (the email/push for a genuinely new forecast still matters even if the
-    schedule itself couldn't be changed this time)."""
-    ps = (
-        f"$t = New-ScheduledTaskTrigger -Once -At (Get-Date) "
-        f"-RepetitionInterval (New-TimeSpan -Minutes {minutes}) -RepetitionDuration (New-TimeSpan -Days 3650); "
-        f"Set-ScheduledTask -TaskName '{TASK_NAME}' -TaskPath '{TASK_PATH}' -Trigger $t | Out-Null"
-    )
+def set_polling_mode(mode):
+    """Switches between the two identical scheduled tasks by enabling one and disabling the other:
+    'active' -> the 30-minute task (TASK_NAME) on, the once-daily 11:30 ET task (DAILY_TASK_NAME)
+    off; 'dormant' -> the reverse. The one being turned ON is enabled FIRST, so there is never a
+    moment with both disabled. Logs and returns False rather than raising on failure - a failed
+    switch should never crash the rest of this run (the email/push for a genuinely new forecast
+    still matters even if the schedule itself couldn't be changed this time)."""
+    on, off = (TASK_NAME, DAILY_TASK_NAME) if mode == 'active' else (DAILY_TASK_NAME, TASK_NAME)
+    ps = (f"Enable-ScheduledTask -TaskName '{on}' -TaskPath '{TASK_PATH}' | Out-Null; "
+          f"Disable-ScheduledTask -TaskName '{off}' -TaskPath '{TASK_PATH}' | Out-Null")
     result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', ps],
                              capture_output=True, text=True)
     if result.returncode != 0:
-        logging.error(f'failed to change scheduled task interval to {minutes}m: {result.stderr[-500:]}')
+        logging.error(f'failed to switch scheduled tasks to {mode} mode: {result.stderr[-500:]}')
         return False
     return True
 
@@ -941,13 +937,9 @@ def _lake_is_elevated():
         return True
 
 def offtime_refresh_due(state, now_utc):
-    """(due, reason). Only ever true inside the daily 11:30-15:00 ET window, and only once the time
-    since the last publish (a NWS cycle or an earlier refresh) reaches the conditions-based interval
-    minus a small slack."""
-    local = to_eastern(now_utc)
-    minute_of_day = local.hour * 60 + local.minute
-    if not (OFFTIME_WINDOW_START_MIN_ET <= minute_of_day < OFFTIME_WINDOW_END_MIN_ET):
-        return False, 'outside the off-time window'
+    """(due, reason). Called only by the daily 11:30 ET task (dormant mode), so no time-of-day check
+    is needed here - true once the time since the last publish (a NWS cycle or an earlier refresh)
+    reaches the conditions-based interval minus a small slack."""
     last = state.get('last_publish')
     if not last:
         return True, 'no previous publish recorded'
@@ -992,19 +984,30 @@ def main():
     is_resuming = bool(saved_progress) and saved_progress.get('issuance') == issuance_key and not saved_progress.get('complete')
 
     if not is_new_issuance and not is_resuming:
-        # The task now always polls every 30 min (see the off-time refresh policy near the top of
-        # this file) - if an older version left it in once-a-day "dormant" mode, put it back.
-        if mode != 'active':
-            if set_task_interval(ACTIVE_INTERVAL_MIN):
-                state['task_mode'] = 'active'
-                save_state(state)
-                logging.info('restored 30-minute polling (off-time refresh policy replaced dormant mode)')
-        due, reason = offtime_refresh_due(state, now)
-        if due:
-            logging.info(f'no new NWS issuance - off-time website refresh due ({reason})')
-            offtime_refresh(state, now)
+        latest_valid = max(v for v in (harney_latest_valid, monroe_latest_valid) if v is not None)
+        issued_age_days = (now - max(parse_dt(harney_issued), parse_dt(monroe_issued))).total_seconds() / 86400
+        if mode == 'active':
+            # NWS is (or was recently) issuing - the 30-min task stays in charge. Go dormant (hand
+            # over to the daily 11:30 ET task) once the forecast has fully expired or NWS has gone
+            # quiet for NWS_QUIET_DAYS.
+            if latest_valid < now or issued_age_days > NWS_QUIET_DAYS:
+                if set_polling_mode('dormant'):
+                    state['task_mode'] = 'dormant'
+                    save_state(state)
+                    logging.info(f'NWS quiet (forecast {"expired" if latest_valid < now else "not expired"}, '
+                                 f'last issuance {issued_age_days:.1f} days ago) - switched to the daily 11:30 ET task')
+                else:
+                    logging.info('NWS quiet but the task switch failed - staying on 30-minute polling')
+            else:
+                logging.info('no new forecast issuance - nothing to do')
         else:
-            logging.info(f'no new forecast issuance - nothing to do ({reason})')
+            # Dormant: this is the daily 11:30 ET task. Website-only refresh when due, never email/push.
+            due, reason = offtime_refresh_due(state, now)
+            if due:
+                logging.info(f'dormant, no new NWS issuance - website refresh due ({reason})')
+                offtime_refresh(state, now)
+            else:
+                logging.info(f'dormant, no new NWS issuance - nothing to do ({reason})')
         return
 
     if is_resuming:
@@ -1074,9 +1077,9 @@ def main():
     _save_progress()
 
     if mode != 'active':
-        if set_task_interval(ACTIVE_INTERVAL_MIN):
+        if set_polling_mode('active'):
             state['task_mode'] = 'active'
-            logging.info('NWS issued a new forecast while dormant - switched scheduled task back to 30-minute checks')
+            logging.info('NWS issued a new forecast while dormant - switched back to the 30-minute task')
 
     # harney_issued/monroe_issued are updated unconditionally here (even if progress isn't fully
     # complete) - a STALE issuance pair here is what would make is_new_issuance misfire on a later,
