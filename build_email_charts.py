@@ -52,7 +52,7 @@ PAPER = (255, 255, 255)
 NWS_LINE = (42, 120, 214)        # dataviz skill palette slot 1 (blue, #2a78d6)
 P2_LINE = (235, 104, 52)         # dataviz skill palette slot 2 (orange, #eb6834)
 OBSERVED = (19, 29, 46)
-# Rain-arrow colors (Jeffrey Blair Abbott Predictor) - tied directly and ONLY to the sign of the
+# Rain-arrow colors (Historical Storm Match Model) - tied directly and ONLY to the sign of the
 # rain-diff delta: wetter (positive, arrow up) is blue like rain; drier (negative, down) is orange.
 # Module-level (not just local to draw_chart) so build_jeffrey_predictor.py's legend_extra entries
 # can reference the exact same colors rather than duplicating the hex values.
@@ -161,7 +161,7 @@ BAND_INNER_ALPHA = 77  # ~30% - reproduces the original single-series inner tint
 
 def _draw_dashed_line(d, points, fill, width):
     """Same visual role as d.line(points, ...) but alternating dash/gap segments - used for a
-    series flagged dashed=True (e.g. the Jeffrey Blair Abbott Predictor's "projected" line), which
+    series flagged dashed=True (e.g. the Historical Storm Match Model's "projected" line), which
     plain ImageDraw has no built-in support for. Walks each segment's own length rather than
     assuming uniform point spacing, so it looks right regardless of how the caller's points were
     generated."""
@@ -327,7 +327,7 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
                show_now_line=False, dark=False):
     """series: list of dicts {points, line_color, band (bool), label, dashed (bool, default
     False), anchor_dot (bool, default True)}. `dashed` draws that series as a dash pattern instead
-    of a solid line (_draw_dashed_line) - added for the Jeffrey Blair Abbott Predictor's "projected"
+    of a solid line (_draw_dashed_line) - added for the Historical Storm Match Model's "projected"
     series, which needs to visually read as less certain than the "observed"/"historical" solid
     lines it shares an axis with. `anchor_dot` controls whether that series' own earliest point
     gets the usual observed-anchor ellipse - default True preserves every existing caller's
@@ -337,13 +337,13 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
 
     legend_extra: optional list of {'line_color', 'label', 'dashed' (optional)} dicts, rendered as
     additional legend entries (swatch + text, same as a real series) with no corresponding plotted
-    line - added so the Jeffrey Blair Abbott Predictor's rain arrows (wetter/drier, up/down) and
+    line - added so the Historical Storm Match Model's rain arrows (wetter/drier, up/down) and
     crest marker can explain themselves in the legend instead of appearing unlabeled.
 
     crest_marker: optional {'days_ahead', 'value', 'label'} dict - draws a single distinct point
     marker plus a tag (same visual language as a storm-peak tag) at that one (x, y) location,
     unconditional of whether it falls in the past or future portion of the chart - added for the
-    Jeffrey Blair Abbott Predictor's single combined "Crest" marker (height + date/time), which the
+    Historical Storm Match Model's single combined "Crest" marker (height + date/time), which the
     user wants shown whether the crest turns out to be already-observed or still projected.
 
     show_now_line: draws a dashed vertical reference line at days_ahead=0 in NOW_LINE_COLOR (a
@@ -354,7 +354,7 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
 
     relative_ticks: y-axis in plain signed "+1 FT"/"-1 FT" labels relative to 0 (chart_markers.
     nice_signed_ticks/signed_ft_label) instead of absolute feet+inches (nice_y_ticks/ft_in_tick) -
-    for the Jeffrey Blair Abbott Predictor chart, whose historical-analog series is height-shifted
+    for the Historical Storm Match Model chart, whose historical-analog series is height-shifted
     by construction, so an absolute label would misleadingly suggest that's the real elevation that
     historical event actually reached. Caller is responsible for already having re-based every
     series' own values around that same zero point (typically "today's real current level").
@@ -506,7 +506,7 @@ def draw_chart(out_path, title, series, anchor_eastern, storm_peaks=None, extra_
             d.ellipse([ox - 7 * SCALE, oy - 7 * SCALE, ox + 7 * SCALE, oy + 7 * SCALE],
                        fill=dot_color, outline=c(PAPER), width=3)
 
-    # Rainfall-difference arrows (Jeffrey Blair Abbott Predictor only) - x-position via this
+    # Rainfall-difference arrows (Historical Storm Match Model only) - x-position via this
     # function's own X() closure (same coordinate space as the lines above), but LENGTH via the
     # separate ARROW_PX_PER_INCH scale, NOT Y() - see that constant's own docstring for why (a
     # trivial and a decent rain difference used to draw nearly-identical-looking arrows once

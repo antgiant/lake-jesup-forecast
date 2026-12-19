@@ -288,7 +288,7 @@ def storm_label_for_day(day):
     return None
 
 # ---------------------------------------------------------------------------
-# Plain signed-feet tick labeling - for the Jeffrey Blair Abbott Predictor chart's y-axis, which
+# Plain signed-feet tick labeling - for the Historical Storm Match Model chart's y-axis, which
 # plots height RELATIVE TO today's real level (0 ft = now) rather than absolute feet+inches: the
 # historical analog line is height-shifted by construction, so its own absolute labels would be
 # misleading (a reader could easily mistake a shifted analog's displayed height for what that

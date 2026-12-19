@@ -434,9 +434,9 @@ def build_report_html(data, include_personal=True, nonce=''):
     predictor_section = ''
     if os.path.exists(f'{PROJECT_DIR}\\jeffrey_predictor.png'):
         predictor_section = f"""
-  <h2 style="font-size:16px;margin:24px 0 4px;">Jeffrey Blair Abbott Predictor</h2>
+  <h2 style="font-size:16px;margin:24px 0 4px;">Historical Storm Match Model</h2>
   <p style="font-size:13.5px;color:#4c5a70;line-height:1.5;margin:0 0 8px;">Jesup's current rate of rise has matched the initial rise of a named historical storm in the last 30 days. This finds the closest historical analog (by level, rate of rise, and trailing rainfall), height-shifts it to line up with today's real level, and projects the next 7 days as that analog adjusted for the difference between the rain it actually saw and the rain forecast now - arrows show where and how much that rain difference is pulling the projection away from (or back toward) the historical line. A rough analog tool, not a model - a genuine cross-check worth a skeptical read, not a replacement for the forecasts above.</p>
-  <img src="{cid('chart_jeffrey_predictor')}" alt="Jeffrey Blair Abbott Predictor" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
+  <img src="{cid('chart_jeffrey_predictor')}" alt="Historical Storm Match Model" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:8px;">
 """
 
     # Storm overlay charts (build_storm_overlay_charts.py) - only present while a flood event is

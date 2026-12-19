@@ -6,7 +6,7 @@
    RATE_SMOOTH_MINUTES), never by resampling into a coarser time bucket first. These charts are
    used to make real flooding decisions, so no averaging window is allowed to hide hours of
    already-available fresh data. No historical-storm reference lines on these charts, per explicit
-   user direction - that comparison belongs on the Jeffrey Blair Abbott Predictor chart only
+   user direction - that comparison belongs on the Historical Storm Match Model chart only
    (build_jeffrey_predictor.py), which still uses chart_markers.storm_rate_markers() for its own
    flood gate and candidate-analog eligibility.
 

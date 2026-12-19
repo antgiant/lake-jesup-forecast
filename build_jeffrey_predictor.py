@@ -1,4 +1,4 @@
-"""The "Jeffrey Blair Abbott Predictor" - a Jesup-only chart for the scheduled email, built per the
+"""The "Historical Storm Match Model" - a Jesup-only chart for the scheduled email, built per the
 user's explicit spec: during a flood, find the closest historical analog, height-shift that
 analog's whole trajectory so it lines up with today's real level, and project the next 7 days as
 that shifted analog adjusted for the DIFFERENCE between the rain that actually fell historically
@@ -416,7 +416,7 @@ def main():
     now_series = [(t, v) for t, v, _ in jesup_triples]
     if not cm.is_flooding_now(now_series):
         print("Jesup's rate of rise hasn't matched any named storm's initial-rise signature in "
-              "the last 30 days - skipping the Jeffrey Blair Abbott Predictor this cycle.")
+              "the last 30 days - skipping the Historical Storm Match Model this cycle.")
         _remove_stale_jeffrey_png()
         print('  removed stale jeffrey_predictor.png')
         return
@@ -659,7 +659,7 @@ def main():
         {'line_color': bec.ARROW_DRIER, 'label': 'Arrow down = drier than analog that day (in)'},
         {'line_color': cm.STORM_COLOR, 'label': 'Crest (actual or predicted)'},
     ]
-    bec.draw_chart_both(JEFFREY_PNG, 'Jeffrey Blair Abbott Predictor', series, anchor_eastern,
+    bec.draw_chart_both(JEFFREY_PNG, 'Historical Storm Match Model', series, anchor_eastern,
                     arrows=arrows, show_backward_ticks=True, crest_marker=crest_marker,
                     legend_extra=legend_extra, show_now_line=True)
     print('wrote jeffrey_predictor.png')
@@ -671,4 +671,4 @@ if __name__ == '__main__':
     try:
         main()
     except Exception as e:
-        print(f'  Jeffrey Blair Abbott Predictor failed, continuing without it: {e}')
+        print(f'  Historical Storm Match Model failed, continuing without it: {e}')
