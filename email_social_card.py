@@ -125,8 +125,8 @@ LOG_PATH = f'{PROJECT_DIR}\\social_card_email.log'
 # future for either gauge) - no point burning a check every 30 min for a quiet river with nothing
 # new to say. The moment a new issuance appears again (even while dormant - the daily check still
 # runs the same issuedTime comparison), it snaps back to 30 min. See set_task_interval()/main().
-TASK_NAME = 'LakeJesupSocialCard'
-TASK_PATH = '\\Personal\\'
+TASK_NAME = 'LakeJesupSocialCard2'  # the live task (the original \Personal\LakeJesupSocialCard was retired 2026-12-19)
+TASK_PATH = '\\'
 ACTIVE_INTERVAL_MIN = 30
 DORMANT_INTERVAL_MIN = 24 * 60
 
