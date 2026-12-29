@@ -199,6 +199,13 @@ def true_recent_peak(data, forecast_pts, lookback_days=PEAK_LOOKBACK_DAYS):
     'estimated' where applicable)."""
     anchor_pt = next(p for p in data['points'] if p['source'] == 'observed')
     anchor_dt = datetime.datetime.fromisoformat(anchor_pt['date'].replace('Z', '+00:00'))
+    # 2026-12-29 fix: a fixed 14-day window MISSED this event's real crest (9.23 ft on 12/1 - 28 days earlier), so
+    # every card/email/push said "peak so far 8 FT 6 IN". While a flood event is active (build_jeffrey_predictor's
+    # onset state) the window now reaches back to the event's onset, and the highest reading seen so far is also
+    # remembered on disk, because the live Jesup series cache only keeps ~35 days of readings.
+    onset = _active_event_onset(anchor_dt.date())
+    if onset is not None:
+        lookback_days = max(lookback_days, (anchor_dt.date() - onset).days + 1)
     cutoff = anchor_dt - datetime.timedelta(days=lookback_days)
     trail_triples = ds.jesup_with_fallback()  # same cached call augmented_points() makes - a
                                                 # second call here just hits data_store's own cache,
@@ -209,7 +216,44 @@ def true_recent_peak(data, forecast_pts, lookback_days=PEAK_LOOKBACK_DAYS):
         for dt, height, est in trail_triples
         if cutoff <= dt <= anchor_dt
     ]
+    if onset is not None:
+        candidates = _merge_remembered_event_peak(onset, candidates, anchor_dt)
     return max(candidates + forecast_pts, key=lambda p: p['median'])
+
+EVENT_PEAK_STATE_PATH = os.path.join(ds.FORECAST_DIR, 'event_peak_state.json')
+
+def _active_event_onset(today):
+    """Onset date of the currently active flood event per build_jeffrey_predictor's persisted state (same
+    staleness rule it uses: not seen for > 3 days = no active event), or None."""
+    try:
+        st = json.load(open(os.path.join(ds.FORECAST_DIR, 'jeffrey_onset_state.json')))
+        if (today - datetime.date.fromisoformat(st['last_seen'])).days > 3:
+            return None
+        return datetime.date.fromisoformat(st['onset'])
+    except Exception:
+        return None
+
+def _merge_remembered_event_peak(onset, candidates, anchor_dt):
+    """Keeps the highest real reading seen during this event across runs (the live series cache forgets old
+    readings) and returns candidates plus that remembered peak."""
+    best = max(candidates, key=lambda p: p['median'], default=None)
+    saved = None
+    try:
+        st = json.load(open(EVENT_PEAK_STATE_PATH))
+        if st.get('onset') == onset.isoformat():
+            saved = st['peak']
+    except Exception:
+        pass
+    if saved and (best is None or saved['median'] > best['median']):
+        best = dict(saved, days_ahead=round((datetime.datetime.fromisoformat(saved['date']) - anchor_dt).total_seconds() / 86400.0, 4))
+        candidates = candidates + [best]
+    if best is not None:
+        try:
+            json.dump({'onset': onset.isoformat(), 'peak': {k: best[k] for k in ('date', 'median', 'source', 'estimated')}},
+                      open(EVENT_PEAK_STATE_PATH, 'w'))
+        except Exception:
+            pass
+    return candidates
 
 if __name__ == '__main__':
     # Which model's forecast this run renders - per explicit user decision, the email's own PRIMARY

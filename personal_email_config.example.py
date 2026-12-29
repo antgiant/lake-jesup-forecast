@@ -21,3 +21,7 @@ EMAIL_CONFIG_PATH = r'C:\path\to\your\email-credentials.json'
 # variants - see email_social_card.py's own docstring for the difference.
 PERSONAL_RECIPIENTS = []
 PUBLIC_RECIPIENTS = []
+
+# Optional: a URL that is GET-pinged at the successful end of every scheduled run (leave empty to disable).
+HEARTBEAT_URL = ''
+

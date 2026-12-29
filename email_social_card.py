@@ -21,7 +21,7 @@ Reuses the SAME Gmail SMTP credentials already configured for the existing "Comi
 task - read directly from their original location at runtime every run, never copied into this
 repo (that file lives outside this project and is not under version control here).
 """
-import datetime, json, logging, os, re, smtplib, subprocess, sys, urllib.error, urllib.parse, urllib.request, uuid
+import datetime, email.utils, json, logging, os, re, smtplib, subprocess, sys, urllib.error, urllib.parse, urllib.request, uuid
 from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -249,6 +249,25 @@ RISE_EPSILON_FT = 0.02
 def effective_peak(peak, baseline):
     is_past = peak['source'] == 'observed' or (peak['median'] - baseline['median']) <= RISE_EPSILON_FT
     return peak, is_past
+
+def _flood_outlook_html(data):
+    """Plain-English 'when does flood stage start/end' box (flood_stage_outlook.py). Empty if unavailable."""
+    import html as _h
+    fo = data.get('flood_outlook')
+    if not fo:
+        return ''
+    e = lambda s: _h.escape(str(s))
+    acc = (f'<p style="font-size:12.5px;color:#4c5a70;margin:4px 0 0;"><b>How accurate:</b> {e(fo["accuracy"])}</p>' if fo.get('accuracy') else '')
+    return (
+        '<div style="border:1px solid #d8e0ea;border-left:5px solid #2a78d6;border-radius:8px;padding:10px 14px;margin:0 0 20px;">'
+        '<p style="font-family:ui-monospace,monospace;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#8793a6;margin:0 0 4px;">Flood stage outlook</p>'
+        f'<p style="font-size:16px;font-weight:600;margin:0 0 4px;">{e(fo["headline"])}</p>'
+        f'<p style="font-size:13.5px;color:#4c5a70;line-height:1.5;margin:0;">{e(fo["detail"])}</p>'
+        f'{acc}'
+        f'<p style="font-size:11px;color:#8793a6;margin:6px 0 0;">NWS publishes no flood stage for Lake Jesup (its gauge is out of service), so {fo["stage_ft"]:.1f} ft is used: '
+        'the midpoint of Jesup\'s levels when Lake Harney and Lake Monroe reach their official NWS flood stages. '
+        'Entry timing has not been validated against past events.</p>'
+        '</div>')
 
 def build_report_html(data, include_personal=True, nonce=''):
     # "_personal" chart variants (storm peaks + property thresholds) for the personal email;
@@ -492,6 +511,7 @@ def build_report_html(data, include_personal=True, nonce=''):
               f"NWS guidance issued {fmt_date_short(data['nws_issued_harney'])} &middot; all elevations <b>{NAVD88_LINK}</b> "
               f"&middot; all times Eastern")
 
+    flood_outlook_html = _flood_outlook_html(data)
     update_times = (f"NWS guidance issued <b>{fmt_date_short(data['nws_issued_harney'])}</b> &middot; "
                      f"report generated <b>{fmt_date_short(data['generated_at'])}</b> &middot; Eastern time")
     return f"""
@@ -505,6 +525,8 @@ def build_report_html(data, include_personal=True, nonce=''):
   <p style="font-size:13px;color:#4c5a70;margin:0 0 20px;">{byline}</p>
 
   <table style="border-collapse:collapse;width:100%;margin-bottom:20px;"><tr>{stats_html}</tr></table>
+
+  {flood_outlook_html}
 
   <img src="{cid(f'chart_compare{suffix}')}" alt="Compare the two forecasts" style="width:100%;display:block;border:1px solid #d8e0ea;border-radius:10px;margin-bottom:20px;">
 
@@ -667,7 +689,7 @@ def send_email(data, recipients, include_personal=True):
         server.login(config['gmailUser'], config['gmailAppPassword'].replace(' ', ''))
         server.sendmail(outer['From'], recipients, outer.as_string())
 
-def _wait_for_live_image(url, max_wait=300, interval=5):
+def _wait_for_live_image(url, max_wait=300, interval=5, expected_path=None):
     """Polls `url` with a plain GET (not HEAD - some CDNs/edge configs answer HEAD differently
     than the real GET a fetching client would issue, so HEAD succeeding wouldn't actually confirm
     what matters here) until it returns 200, up to max_wait seconds total. Returns False (never
@@ -679,7 +701,16 @@ def _wait_for_live_image(url, max_wait=300, interval=5):
         try:
             req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
             with urllib.request.urlopen(req, timeout=10) as r:
-                if r.status == 200:
+                # 200 alone is NOT enough: the PREVIOUS cycle's file also returns 200, so a push fired
+                # ~2 s after the git push got last cycle's card (user-caught 2026-12-26: text said
+                # 12/26 8:55 am, image said 12/25 8:25 pm). Pages' Last-Modified is the deploy time, so the
+                # live file is fresh once Last-Modified >= the local card's mtime (built before the push).
+                fresh = True
+                if expected_path is not None:
+                    lm = r.headers.get('Last-Modified')
+                    fresh = bool(lm) and (email.utils.parsedate_to_datetime(lm).timestamp()
+                                          >= int(os.path.getmtime(expected_path)))
+                if r.status == 200 and fresh:
                     return True
         except Exception:
             pass
@@ -705,7 +736,9 @@ def send_push_notification(data, image_url=None):
     Notification Center included) auto-detect a bare URL in notification text and make it
     tappable/long-press-able even without a dedicated action field."""
     if image_url is None:
-        image_url = f'{DASHBOARD_URL}social_graphic.png'
+        local_card = os.path.join(PROJECT_DIR, 'social_graphic.png')
+        # ?v=<mtime> also sidesteps any CDN/Notify-side cache of the bare URL (Pages ignores the query).
+        image_url = f'{DASHBOARD_URL}social_graphic.png?v={int(os.path.getmtime(local_card))}'
         # Real bug, user-caught: the FIRST real send after publish_dashboard()+send_push_notification()
         # were reordered fired its push only ~1 SECOND after the git push returned - that confirms
         # the commit landed on GitHub's side, but GitHub Pages' own CDN deploy (even with no Jekyll
@@ -715,7 +748,7 @@ def send_push_notification(data, image_url=None):
         # last cycle's cached file. _wait_for_live_image() gives the CDN a real chance to catch up
         # before firing, but never blocks the push itself past max_wait - a slow/broken image check
         # should cost this one notification's image, never delay or lose the notification's text.
-        if not _wait_for_live_image(image_url):
+        if not _wait_for_live_image(image_url, expected_path=local_card):
             logging.warning(f'social card image not confirmed live after waiting - sending push without it: {image_url}')
             image_url = None
     # Same unified augmented_points() source as build_report_html() - see that function's own
@@ -812,6 +845,12 @@ def _update_archive_and_get_links():
         src = os.path.join(PROJECT_DIR, name)
         if os.path.isfile(src):
             shutil.copy2(src, os.path.join(today_dir, name))
+    snap_index = os.path.join(today_dir, 'index.html')
+    if os.path.exists(snap_index):  # an archived page should share ITS OWN day's card, not the live one
+        h = open(snap_index, encoding='utf-8').read()
+        h = h.replace('https://jesup.wooleys.us/social_share_wide.png', f'https://jesup.wooleys.us/archive/{today.isoformat()}/social_share_wide.png')
+        h = h.replace('content="https://jesup.wooleys.us/"', f'content="https://jesup.wooleys.us/archive/{today.isoformat()}/"')
+        open(snap_index, 'w', encoding='utf-8').write(h)
 
     cutoff = today - datetime.timedelta(days=ARCHIVE_RETENTION_DAYS)
     kept_dates = []
@@ -882,12 +921,32 @@ def _update_archive_and_get_links():
 
     return links_html
 
+def _apply_share_meta(index_path):
+    """Fills the Open Graph / Twitter-card placeholders in index.html: the social card is the share image
+    (cache-busted by its mtime so platforms re-fetch each cycle) and the description states the current level."""
+    import html as _h
+    if not os.path.exists(index_path):
+        return
+    card = os.path.join(PROJECT_DIR, 'social_share_wide.png')
+    version = str(int(os.path.getmtime(card))) if os.path.exists(card) else '0'
+    desc = 'Live flood forecast for Lake Jesup, FL: current level, forecast range, and flood-stage outlook.'
+    try:
+        data = json.load(open(f'{PROJECT_DIR}\\fan_chart_data.json'))
+        desc = (f'Lake Jesup is at {ft_in(float(data["last_jesup"]))}. Live forecast range from the Wooley model and NWS, '
+                f'with a flood-stage outlook.')
+    except Exception:
+        logging.warning('share-card description: could not read current level, using the generic text')
+    html = open(index_path, encoding='utf-8').read()
+    html = html.replace('__OG_VERSION__', version).replace('__OG_DESCRIPTION__', _h.escape(desc, quote=True))
+    open(index_path, 'w', encoding='utf-8').write(html)
+
 def publish_dashboard():
     import shutil
     index_path = os.path.join(PROJECT_DIR, 'index.html')
     artifact_path = os.path.join(PROJECT_DIR, 'fan_chart_artifact.html')
     if os.path.exists(artifact_path):
         shutil.copyfile(artifact_path, index_path)  # GitHub Pages serves index.html by default
+        _apply_share_meta(index_path)
 
     links_html = _update_archive_and_get_links()
     if os.path.exists(index_path):
@@ -920,11 +979,12 @@ CHART_STEPS = (('build_fan_chart_data.py', []),
                # `const DATA` block - genuinely missing from this list until caught (build_everything.py,
                # the manual one-off runner, had always called it; this live scheduled path never did, so
                # the published dashboard's embedded data was only ever as fresh as the last manual run).
+               ('build_flood_outlook.py', []),  # adds data['flood_outlook']; must precede inject_fan_data
                ('inject_fan_data.py', []),
                ('build_correction_charts.py', []),
                ('build_trend_charts.py', []), ('build_jeffrey_predictor.py', []),
                ('build_storm_overlay_charts.py', []),
-               ('build_social_graphic_data.py', []), ('build_social_graphic_image.py', []),
+               ('build_social_graphic_data.py', []), ('build_social_graphic_image.py', []), ('build_social_share_card.py', []),
                ('build_email_charts.py', []),
                # NWS-forced secondary cards for the email's own end-of-message comparison section
                # (see build_report_html's end_card_html).
@@ -938,8 +998,54 @@ def run_chart_steps():
                                  capture_output=True, text=True)
         if result.returncode != 0:
             logging.error(f'{step} {" ".join(args)} failed (exit {result.returncode}): {result.stderr[-2000:]}')
+            _note_chart_failure(step, result.stderr)
             return False
+    _clear_chart_failure()
     return True
+
+FAILURE_ALERT_PATH = f'{PROJECT_DIR}\\chart_failure_alert.json'
+FAILURE_ALERT_AFTER = datetime.timedelta(hours=3)    # persistent failure, not a one-poll blip
+FAILURE_ALERT_REPEAT = datetime.timedelta(hours=24)  # then at most one reminder per day
+
+def _clear_chart_failure():
+    try:
+        os.remove(FAILURE_ALERT_PATH)
+    except FileNotFoundError:
+        pass
+
+def _note_chart_failure(step, stderr):
+    """Emails the owner when the chart chain has been failing continuously for 3+ hours (then once a
+    day while it continues), so a silent outage can't go unnoticed for days. Never raises."""
+    try:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        try:
+            st = json.load(open(FAILURE_ALERT_PATH))
+        except (FileNotFoundError, ValueError):
+            st = {}
+        first = datetime.datetime.fromisoformat(st['first_failure']) if st.get('first_failure') else now
+        last_alert = datetime.datetime.fromisoformat(st['last_alert']) if st.get('last_alert') else None
+        due = (now - first >= FAILURE_ALERT_AFTER) and (last_alert is None or now - last_alert >= FAILURE_ALERT_REPEAT)
+        if due:
+            config = json.load(open(EMAIL_CONFIG_PATH))
+            body = (f"The Lake Jesup website/email update has been failing since "
+                    f"{first.astimezone().strftime('%Y-%m-%d %H:%M')} local.\n\n"
+                    f"Failing step: {step}\n\nLast error output:\n{(stderr or '')[-1500:]}\n\n"
+                    f"Nothing is being published or emailed until this is fixed. "
+                    f"Log: {LOG_PATH}\nYou will get one reminder per day while it continues.\n")
+            msg = MIMEText(body)
+            msg['Subject'] = 'Lake Jesup: website/email updates are FAILING'
+            msg['From'] = config.get('from') or config['gmailUser']
+            msg['To'] = ', '.join(PERSONAL_RECIPIENTS)
+            with smtplib.SMTP('smtp.gmail.com', 587, timeout=30) as server:
+                server.starttls()
+                server.login(config['gmailUser'], config['gmailAppPassword'].replace(' ', ''))
+                server.sendmail(msg['From'], PERSONAL_RECIPIENTS, msg.as_string())
+            st['last_alert'] = now.isoformat()
+            logging.info('sent chart-failure alert email')
+        st['first_failure'] = first.isoformat()
+        json.dump(st, open(FAILURE_ALERT_PATH, 'w'))
+    except Exception as e:
+        logging.error(f'chart-failure alert itself failed: {e}')
 
 def _lake_is_elevated():
     """True when a flood-signature rise happened in the last 30 days (chart_markers.is_flooding_now -
@@ -1187,9 +1293,34 @@ def main():
     state['monroe_issued'] = monroe_issued
     save_state(state)
 
+# Heartbeat: pinged at the successful end of EVERY scheduled run (including "no new issuance - nothing
+# to do" runs), so the monitor on the other end notices when runs stop arriving or stop succeeding.
+# A run counts as successful only if main() returned without raising AND nothing at ERROR level was
+# logged during it (failed chart steps, publish/push failures, etc. are all logged as errors).
+HEARTBEAT_URL = getattr(_pec, 'HEARTBEAT_URL', '')  # lives in personal_email_config.py (outside the public repo)
+
+class _ErrorSeen(logging.Handler):
+    seen = False
+    def emit(self, record):
+        if record.levelno >= logging.ERROR:
+            _ErrorSeen.seen = True
+
+def send_heartbeat():
+    if not HEARTBEAT_URL:
+        return
+    try:
+        urllib.request.urlopen(urllib.request.Request(HEARTBEAT_URL, headers={'User-Agent': 'jesup-heartbeat'}),
+                               timeout=20).read()
+        logging.info('heartbeat ping sent')
+    except Exception as e:
+        logging.warning(f'heartbeat ping failed: {e}')  # warning, not error: must not recurse into the failure flag
+
 if __name__ == '__main__':
+    logging.getLogger().addHandler(_ErrorSeen())
     try:
         main()
     except Exception:
         logging.exception('email_social_card.py failed')
         raise
+    if not _ErrorSeen.seen:
+        send_heartbeat()

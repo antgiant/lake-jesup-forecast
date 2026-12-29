@@ -353,6 +353,17 @@ left_ft, left_in = divmod(left_total_in, 12)
 d.text((PAD_X, substat_y2), f'{left_ft} FT {left_in} IN', font=F['substat_val'], fill=left_color)
 d.text((col2_x, substat_y2), rise_val, font=F['substat_val'], fill=NAVY)
 y = substat_y2 + F['substat_val'].size + 22*SCALE
+# Flood-stage row (the outlook is None - so no row - while the lake is still rising toward its crest).
+try:
+    import flood_stage_outlook as _fso
+    _fo = json.load(open(os.path.join(DASHBOARD_DIR, 'fan_chart_data.json'))).get('flood_outlook')
+    _flood_row = _fso.card_line(_fo) if _forced_model == 'personal2' else None  # the outlook is Wooley-model based, so not on the NWS-forced card
+except Exception:
+    _flood_row = None
+if _flood_row:
+    d.text((PAD_X, y - 4*SCALE), _flood_row[0], font=F['substat_label'], fill=MUTED)
+    d.text((PAD_X, y - 4*SCALE + F['substat_label'].size + 4*SCALE), _flood_row[1], font=F['substat_val'], fill=NAVY)
+    y = y - 4*SCALE + F['substat_label'].size + 4*SCALE + F['substat_val'].size + 22*SCALE
 d.line([(0, y), (W, y)], fill=NAVY, width=4*SCALE)
 
 # ── chart section ──

@@ -107,8 +107,14 @@ def parse_site_block(text, site, issuance_year):
                 continue
             continue
         row_lines.append(rm)
+    year, prev_month = issuance_year, None
     for i, rm in enumerate(row_lines):
         month, day = int(rm.group(2)), int(rm.group(3))
+        # Rows run forward in time, so a month that DROPS (12 -> 01) means the horizon crossed New
+        # Year; without this, January rows were dated in the ISSUANCE year (a year in the past).
+        if prev_month is not None and month < prev_month:
+            year += 1
+        prev_month = month
         vals_str = rm.group(4)
         raw_slots = vals_str.split('/')[1:]  # [0] is whatever precedes the first '/', never real data
         raw_slots = [v.strip() for v in raw_slots]
@@ -119,7 +125,7 @@ def parse_site_block(text, site, issuance_year):
             slots = [''] * (4 - n) + raw_slots  # first row: missing = earlier times already passed
         else:
             slots = raw_slots + [''] * (4 - n)  # later row: missing = not forecast that far yet
-        row_date = datetime.date(issuance_year, month, day)
+        row_date = datetime.date(year, month, day)
         for slot_i, raw in enumerate(slots):
             raw = raw.strip()
             if not raw or raw.upper() == 'M':

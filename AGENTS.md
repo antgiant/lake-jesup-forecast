@@ -4640,3 +4640,46 @@ owner's estimates (approximate; refine if measured). Both are optional (`getattr
 `flood_alert_standalone_long.py`, listed as optional in the example template), appear as personal chart
 lines and in the alert ladder, and `THRESHOLDS`/`PERSONAL_THRESHOLDS` are now sorted ascending. The
 damage-reach trigger keys off the water meter threshold (see above), not the shed.
+
+## Dec 29 2026 update: flood-stage outlook (email + website)
+
+**Definition.** NWS publishes no flood stage for Lake Jesup (NWPS gauge LKJF1 is out of service; action/minor/
+moderate/major are all -9999). Converted the official stages of the upstream lakes using 2007-2026 hourly
+history (NWS stage == USGS 00065 native gage height; native = NAVD88 + 1.30 Harney / + 0.95 Monroe): Harney minor
+8.0 ft -> Jesup median 4.74 ft; Monroe minor 5.5 ft -> 5.27 ft. They disagree by ~0.5 ft, so the user chose the
+midpoint: `flood_stage_outlook.FLOOD_STAGE_FT = 5.0` (NAVD88).
+
+**Feature.** `build_flood_outlook.py` (new CHART_STEP, before `inject_fan_data.py`) adds `data['flood_outlook']` to
+fan_chart_data.json via `flood_stage_outlook.compute()`: next transition only (exit if in flood, else entry),
+from the Wooley model's p05..p95 paths inside its ~8-day horizon, else a level-analog recession estimate from
+past episodes; "Not in flood stage ... none expected" when even p95 stays below the line. Rendered by
+`_flood_outlook_html()` in email_social_card.py and the `#floodOutlook` card in dashboard/fan_chart_artifact.html.
+
+**Accuracy (stated in the text; regenerate with `analysis/exit_timing_hindcast.py 5.0`).** Exit timing, leave-one-
+episode-out over only 7 past floods: median error 0.5 d (<3 d out), 1 d (3-7), 2.5 d (7-14), 5 d (14-30); the
+model's 50%/90% bands under-cover. Archived live Wooley forecasts this event (at 7-9 ft): within ~0.5 d inside 3
+days, early by 1-3 d at 4-10 d. ENTRY timing has NOT been validated (no hindcast) - say so wherever shown.
+
+**Dec 29 2026 (later): rollout replaces the analog; pre-peak hidden.** Beyond the Wooley 8-day horizon the exit
+date now comes from `flood_rollout.py` (daily gradient-boosted level model + climatological rain futures, years
+weighted by trailing-30-day rain similarity, 300 members). Back-tested leave-one-flood-out by
+`analysis/rollout_exit_backtest.py` (7 floods, ~120 issue dates): median error 1.0 d (<7 d out), 2.0 d (7-14),
+7 d (14-30), 6.8 d (30-60); 50% range caught the true date ~50% (calibrated), 90% range only ~75%. The level-analog
+(`analog_days_to_exit`) stays only as a fallback. `compute()` returns None (box hidden on site and email) while
+the event's crest is still AHEAD: a significant rise (forecast >= 0.3 ft, or observed >= 0.1 ft/day) that would
+equal/beat the 30-day high. Small rain bumps on a recession never hide it (user correction 2026-12-29: the first
+version hid on any rise > 0.02/0.05 ft). Pre-peak timing is far less accurate, hence the hiding. Keep `flood_rollout.py` and the backtest script in sync (features, rain weights).
+
+**Share previews (Dec 29 2026).** `dashboard/fan_chart_artifact.html` now starts with Open Graph + Twitter-card meta tags whose
+share image is the social card (`https://jesup.wooleys.us/social_graphic.png?v=<mtime>`, 1080x1884). `publish_dashboard()`
+calls `_apply_share_meta()` to fill `__OG_VERSION__` (cache-bust so platforms re-fetch each cycle) and `__OG_DESCRIPTION__`
+(current level); each archive snapshot is rewritten to share ITS OWN folder's card. The card is portrait, so landscape-only
+previews (X / Facebook large image) crop it - a 1200x630 variant would be the fix if that matters.
+
+**Peak-so-far fix (Dec 29 2026).** `build_social_graphic_data.true_recent_peak()` looked back a fixed 14 days, so after 12/15 every
+card/email/push reported the wrong "peak so far" (8 FT 6 IN) instead of the event's real crest (9 FT 3 IN, 12/1). While a flood
+event is active (`jeffrey_onset_state.json`) the window now reaches back to the event onset, and the highest reading seen is
+remembered in `cache/forecast/event_peak_state.json` (the live Jesup cache only keeps ~35 days). Wide share card:
+`build_social_share_card.py` (preview in analysis/previews, not yet wired into the cycle pending user approval).
+
+**Flood-stage row on the cards (Dec 29 2026).** The tall card (build_social_graphic_image.py, Wooley/personal variants only - not the NWS-forced one) and the wide share card show FLOOD STAGE (5.0 FT) / ENDS ~JAN 30 +/-1 WK via lood_stage_outlook.card_line(); no row while the outlook is hidden (pre-peak). o['computed_at'] anchors the date.

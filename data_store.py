@@ -18,7 +18,7 @@ THIS module (one direction only, no cycle) and their own fetch_*/latest_* functi
 here; everything else in the repo that already called those functions keeps working unchanged and
 transparently gets caching.
 """
-import csv, datetime, json, math, os, re, struct, urllib.error, urllib.parse, urllib.request
+import csv, datetime, json, math, os, re, struct, sys, urllib.error, urllib.parse, urllib.request
 import live_series_cache as lsc
 import hefs_parse
 
@@ -71,9 +71,32 @@ def _retry(fn, attempts=4, delay=1.0):
                 time.sleep(delay * (i + 1))
     raise last_exc
 
+def _fetch_via_curl(url, timeout, headers):
+    """Fallback for hosts whose certificate chain Python's bundled OpenSSL rejects but Windows
+    accepts (mdp.sjrwmd.com, from ~2026-12-21: 'self signed certificate in certificate chain').
+    curl.exe uses Windows' own Schannel validation, so certificate checking stays ON."""
+    import subprocess
+    cmd = ['curl.exe', '-sS', '-f', '-L', '--max-time', str(int(timeout))]
+    for k, v in (headers or {}).items():
+        cmd += ['-H', f'{k}: {v}']
+    r = subprocess.run(cmd + [url], capture_output=True, timeout=timeout + 15)
+    if r.returncode != 0:
+        raise urllib.error.URLError(f'curl fallback failed (exit {r.returncode}): '
+                                    f'{r.stderr.decode(errors="replace").strip()[-300:]}')
+    return r.stdout
+
 def _fetch_url(url, timeout=30, headers=None):
-    req = urllib.request.Request(url, headers=headers or {'User-Agent': 'jesup-crest-model (research use)'})
-    return _retry(lambda: urllib.request.urlopen(req, timeout=timeout).read())
+    import ssl
+    hdrs = headers or {'User-Agent': 'jesup-crest-model (research use)'}
+    req = urllib.request.Request(url, headers=hdrs)
+    def attempt():
+        try:
+            return urllib.request.urlopen(req, timeout=timeout).read()
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, ssl.SSLCertVerificationError):
+                return _fetch_via_curl(url, timeout, hdrs)
+            raise
+    return _retry(attempt)
 
 # ---------------------------------------------------------------------------
 # Generic primitives
@@ -400,7 +423,10 @@ def _jesup_raw_safe():
     if 'j' not in _raw_lake_cache:
         try:
             _raw_lake_cache['j'] = sorted(cached_series('jesup', _fetch_jesup_raw, retention_days=35))
-        except Exception:
+        except Exception as e:
+            import logging
+            logging.error(f'Jesup raw fetch failed (series treated as empty): {type(e).__name__}: {e}')
+            print(f'WARNING: Jesup raw fetch failed: {type(e).__name__}: {e}', file=sys.stderr)
             _raw_lake_cache['j'] = []
     return _raw_lake_cache['j']
 
