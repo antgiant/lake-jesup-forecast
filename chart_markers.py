@@ -200,6 +200,33 @@ def smooth_series_live_tapered(values, window=5):
         out.append(sum(values[lo:hi]) / (hi - lo))
     return out
 
+def _time_windowed_rates(mids, dvs, dts, target_minutes):
+    """Rate = (net rise)/(elapsed time) over a TIME window of ~target_minutes centred on each point
+    (sum of dv / sum of dt of every step whose midpoint falls inside) - NOT an average over a fixed
+    number of readings. A point-count window silently covers very different durations when cadence
+    changes: Jesup's series is hourly real readings followed by 15-min Harney/Monroe-estimated
+    points at the live tail, so a count-sized window shrinks to a few hours there and the +/-0.01 ft
+    quantization of the estimates showed up as a spurious positive rate while the lake was falling
+    (user-reported 2026-12-30). Weighting each step by its duration also stops dense 15-min steps from
+    out-voting sparse ones. At the live edge (no future data) the half-width tapers to a third of the
+    full half-width - the same idea as smooth_series_live_tapered, but in hours, not points."""
+    import bisect
+    half = datetime.timedelta(minutes=target_minutes / 2.0)
+    floor = half / 3
+    n = len(mids)
+    cdv = [0.0]; cdt = [0.0]
+    for dv, dt in zip(dvs, dts):
+        cdv.append(cdv[-1] + dv); cdt.append(cdt[-1] + dt)
+    end = mids[-1]
+    out = []
+    for i, m in enumerate(mids):
+        h = min(half, max(floor, end - m))
+        lo = bisect.bisect_left(mids, m - h)
+        hi = bisect.bisect_right(mids, m + h)
+        dt = cdt[hi] - cdt[lo]
+        out.append((m, (cdv[hi] - cdv[lo]) / dt if dt > 0 else 0.0))
+    return out
+
 def rate_of_change(dated_values, window=5, target_minutes=None):
     """dated_values: sorted [(datetime, value_ft), ...] at NATIVE fetched resolution - never
     resampled/bucketed into a coarser cadence before this call. Computes the raw ft/day slope
@@ -224,13 +251,17 @@ def rate_of_change(dated_values, window=5, target_minutes=None):
     the rolling window's point-count adapts."""
     if len(dated_values) < 2:
         return []
-    raw_rates, mids = [], []
+    raw_rates, mids, dvs, dts = [], [], [], []
     for (t0, v0), (t1, v1) in zip(dated_values, dated_values[1:]):
         dt_days = (t1 - t0).total_seconds() / 86400.0
         if dt_days <= 0:
             continue
         raw_rates.append((v1 - v0) / dt_days)
         mids.append(t0 + (t1 - t0) / 2)
+        dvs.append(v1 - v0)
+        dts.append(dt_days)
+    if target_minutes is not None and len(mids) >= 3:
+        return _time_windowed_rates(mids, dvs, dts, target_minutes)
     if target_minutes is not None and len(dated_values) >= 3:
         gaps_min = sorted((b[0] - a[0]).total_seconds() / 60 for a, b in zip(dated_values, dated_values[1:]))
         median_gap = gaps_min[len(gaps_min) // 2] or 1.0
