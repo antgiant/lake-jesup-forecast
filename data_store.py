@@ -101,6 +101,10 @@ def _fetch_url(url, timeout=30, headers=None):
 # ---------------------------------------------------------------------------
 # Generic primitives
 # ---------------------------------------------------------------------------
+# Lake-level caches keep this long so a flood's whole 'reality' line (onset -> crest -> recession) stays available to
+# the vs.-reality charts. All three lakes share it (cross-validation pairs their timestamps).
+LONG_RETENTION_DAYS = 150
+
 def cached_series(name, fetch_fn, retention_days=35, overlap=datetime.timedelta(hours=2)):
     """(datetime, value) tuple-list cache, oldest first - thin name-based wrapper around
     live_series_cache.load_or_fetch (kept as the underlying merge/prune/persist mechanism)."""
@@ -406,13 +410,13 @@ _raw_lake_cache = {}
 
 def _harney_raw():
     if 'h' not in _raw_lake_cache:
-        series = cached_series('harney_native', lambda start: _fetch_usgs_iv('02234000', '00065', start))
+        series = cached_series('harney_native', lambda start: _fetch_usgs_iv('02234000', '00065', start), retention_days=LONG_RETENTION_DAYS)
         _raw_lake_cache['h'] = [(t, v - HARNEY_NAVD88_OFFSET) for t, v in series]
     return _raw_lake_cache['h']
 
 def _monroe_raw():
     if 'm' not in _raw_lake_cache:
-        series = cached_series('monroe_native', lambda start: _fetch_usgs_iv('02234500', '00065', start))
+        series = cached_series('monroe_native', lambda start: _fetch_usgs_iv('02234500', '00065', start), retention_days=LONG_RETENTION_DAYS)
         _raw_lake_cache['m'] = [(t, v - MONROE_NAVD88_OFFSET) for t, v in series]
     return _raw_lake_cache['m']
 
@@ -422,7 +426,7 @@ def _jesup_raw_safe():
     Jesup-fetch failure to ITS OWN caller; this copy is only ever used as cross-check input."""
     if 'j' not in _raw_lake_cache:
         try:
-            _raw_lake_cache['j'] = sorted(cached_series('jesup', _fetch_jesup_raw, retention_days=35))
+            _raw_lake_cache['j'] = sorted(cached_series('jesup', _fetch_jesup_raw, retention_days=LONG_RETENTION_DAYS))
         except Exception as e:
             import logging
             logging.error(f'Jesup raw fetch failed (series treated as empty): {type(e).__name__}: {e}')
@@ -568,8 +572,23 @@ JESUP_OFFLINE_GAP = datetime.timedelta(hours=2)  # SJRWMD normally posts hourly;
                                                    # could just be ordinary lag, two+ is a real gap
 ESTIMATED_COLOR = (168, 124, 24)  # muted amber - distinct from every lake's own categorical color
 
+_nearest_keys = {}
+
 def _nearest_value(series, dt_utc):
-    return min(series, key=lambda tv: abs((tv[0].astimezone(datetime.timezone.utc) - dt_utc).total_seconds()))[1]
+    """Nearest-in-time value. Series are sorted, so bisect (O(log n)) - the old linear scan per point was
+    quadratic and too slow once the lake caches hold 150 days."""
+    import bisect
+    key = id(series)
+    ent = _nearest_keys.get(key)
+    if ent is None or ent[0] is not series or ent[2] != len(series):
+        ent = (series, [tv[0].astimezone(datetime.timezone.utc) for tv in series], len(series))
+        if len(_nearest_keys) > 8:
+            _nearest_keys.clear()
+        _nearest_keys[key] = ent
+    ts = ent[1]
+    i = bisect.bisect_left(ts, dt_utc)
+    c = [j for j in (i - 1, i) if 0 <= j < len(ts)]
+    return series[min(c, key=lambda j: abs((ts[j] - dt_utc).total_seconds()))][1]
 
 def jesup_with_fallback():
     """Returns (datetime, height_ft, is_estimated) triples - real SJRWMD readings, plus Harney+

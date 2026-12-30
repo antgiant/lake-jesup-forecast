@@ -25,6 +25,20 @@ def load_or_fetch(cache_path, fetch_fn, retention_days=35, overlap=datetime.time
 
     fetch_start = max(retention_start, cached[-1][0] - overlap) if cached else retention_start
     fresh = fetch_fn(fetch_start)
+    # BACKFILL: if the cache doesn't reach back to the retention window (the window was lengthened, e.g. 35 -> 150
+    # days so a long flood's early "reality" isn't forgotten), fetch the missing older stretch once. Guarded by a
+    # sidecar stamp so a source that simply has no older data is retried at most weekly, not every poll.
+    if cached and cached[0][0] > retention_start + datetime.timedelta(days=2):
+        stamp = cache_path + '.backfill'
+        try:
+            last_try = datetime.datetime.fromisoformat(open(stamp).read().strip())
+        except (FileNotFoundError, ValueError):
+            last_try = None
+        if last_try is None or now - last_try > datetime.timedelta(days=7):
+            try:
+                fresh = list(fetch_fn(retention_start)) + list(fresh)
+            finally:
+                open(stamp, 'w').write(now.isoformat())
 
     merged = {}
     for t, v in cached:
